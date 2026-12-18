@@ -17,19 +17,16 @@ import (
 // Version is shown in the help overlay; main sets it from the build.
 var Version = "dev"
 
-// Mode is the current editor input state.
+// Mode is what the keyboard is talking to.
 type Mode int
 
 const (
-	ModeEdit           Mode = iota
-	ModeSearch              // Ctrl+F: typing search term
-	ModeReplace             // Ctrl+R: search and replace
-	ModeNavigator           // file navigator overlay
-	ModeFilenamePrompt      // save-as filename prompt
-	ModePasswordPrompt      // encrypt/decrypt password prompt
-	ModeConfirmUnsaved      // unsaved changes warning
-	ModeHelp                // F1: keyboard shortcut reference
-	ModeJumpToLine          // Ctrl+J: jump to line number
+	ModeEdit    Mode = iota
+	ModeFind         // find box (and replace row) at the top right
+	ModeDialog       // a dialog: save, encrypt, unlock, unsaved changes, go to line
+	ModeFinder       // Ctrl+P: open a file by name
+	ModeSidebar      // Ctrl+B: the file list has the keyboard
+	ModeHelp         // F1: keys
 )
 
 // Editor is the top-level application struct.
@@ -37,13 +34,14 @@ type Editor struct {
 	screen tcell.Screen
 	cfg    *config.Config
 	theme  Theme
+	root   string // folder the file finder and sidebar start from
 
 	buffers   []*Buffer
 	activeIdx int
 
 	mode Mode
 
-	// Search / Replace state
+	// Find / replace
 	searchTerm      string
 	replaceTerm     string
 	matches         []Match
@@ -52,26 +50,18 @@ type Editor struct {
 	regexMode       bool
 	searchRegex     *regexp.Regexp // compiled regex when regexMode is active
 	wrapped         bool
-	searchField     int // 0 = search field, 1 = replace field
+	replaceOpen     bool // the "With" row is shown
+	searchField     int  // 0 = find field, 1 = replace field
+	findFresh       bool // the next character typed replaces the old term
+	findOrigin      Pos  // where the cursor was when the box opened
 
-	// Navigator
-	nav *Navigator
-
-	// Prompt state (filename or password)
-	promptLabel      string
-	promptSecret     bool
-	promptInput      string
-	saveAsEncrypt    bool
-	pendingBuf       *Buffer // buffer awaiting password for open/save
-	promptConfirming bool    // true when re-entering password for confirmation
-	promptFirstPass  []byte  // holds first password entry during confirmation step
-
-	// Confirm state
-	confirmMsg        string
-	confirmTabIdx     int
-	confirmQuit       bool
-	confirmCallback   func() // called when user presses 'y'
-	confirmNoCallback func() // called when user presses 'n'
+	dlg      *dialog   // open dialog (ModeDialog)
+	unlockQ  []*Buffer // encrypted files waiting for their password
+	finder   *finder   // open file finder (ModeFinder)
+	side     sidebar
+	recent   []string // recently opened plain files, newest first
+	hits     []hit    // clickable areas of the last frame
+	mouseBtn tcell.ButtonMask
 
 	// Help overlay scroll
 	helpScroll int
@@ -106,12 +96,18 @@ func newWithScreen(cfg *config.Config, screen tcell.Screen) (*Editor, error) {
 	}
 	screen.EnableMouse()
 	screen.EnablePaste()
+	root, err := os.Getwd()
+	if err != nil {
+		root = "/"
+	}
 	e := &Editor{
-		screen:    screen,
-		cfg:       cfg,
-		theme:     GetTheme(cfg.Theme),
-		buffers:   []*Buffer{NewBuffer()},
-		activeIdx: 0,
+		screen:          screen,
+		cfg:             cfg,
+		theme:           GetTheme(cfg.Theme),
+		root:            root,
+		buffers:         []*Buffer{NewBuffer()},
+		caseInsensitive: true,
+		recent:          loadRecent(),
 	}
 	return e, nil
 }
@@ -147,27 +143,34 @@ func (e *Editor) Run() error {
 
 // NewEmptyBuffer adds or reuses an empty unnamed buffer.
 func (e *Editor) NewEmptyBuffer() {
-	buf := e.currentBuffer()
-	if buf.modified || buf.filename != "" || (len(buf.lines) == 1 && buf.lines[0] != "") {
-		e.buffers = append(e.buffers, NewBuffer())
-		e.activeIdx = len(e.buffers) - 1
+	if !e.currentBuffer().isPristine() {
+		e.newTab()
 	}
+}
+
+// isPristine reports whether the buffer is an untouched empty [untitled].
+func (b *Buffer) isPristine() bool {
+	return !b.modified && b.filename == "" && len(b.lines) == 1 && b.lines[0] == ""
 }
 
 // OpenFile opens a path into a buffer (reuses pristine current buf or creates new tab).
 // A path that doesn't exist yet opens an empty buffer that saves to it.
+// A file that is already open is shown instead of opened twice.
 func (e *Editor) OpenFile(path string) error {
+	for i, b := range e.buffers {
+		if b.filename != "" && sameFile(b.filename, path) {
+			e.activeIdx = i
+			return nil
+		}
+	}
 	data, err := os.ReadFile(path)
 	isNew := errors.Is(err, fs.ErrNotExist)
 	if err != nil && !isNew {
 		return fmt.Errorf("cannot open %s: %w", path, err)
 	}
 
-	cur := e.currentBuffer()
-	var buf *Buffer
-	if !cur.modified && cur.filename == "" && len(cur.lines) == 1 && cur.lines[0] == "" {
-		buf = cur
-	} else {
+	buf := e.currentBuffer()
+	if !buf.isPristine() {
 		buf = NewBuffer()
 		e.buffers = append(e.buffers, buf)
 		e.activeIdx = len(e.buffers) - 1
@@ -185,19 +188,33 @@ func (e *Editor) OpenFile(path string) error {
 		buf.filename = path
 		buf.encrypted = true
 		buf.pendingData = data
-		e.promptLabel = "Password for " + filepath.Base(path)
-		e.promptSecret = true
-		e.promptInput = ""
-		e.pendingBuf = buf
-		e.saveAsEncrypt = false
-		e.mode = ModePasswordPrompt
+		e.unlockQ = append(e.unlockQ, buf)
+		if e.dlg == nil {
+			e.showNextUnlock()
+		}
 		return nil
 	}
 
 	buf.SetContent(string(data))
 	buf.filename = path
 	buf.modified = false
+	e.addRecent(path)
 	return nil
+}
+
+// sameFile reports whether two paths name the same file.
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ia, ib)
+	}
+	absA, _ := filepath.Abs(a)
+	absB, _ := filepath.Abs(b)
+	return absA == absB
 }
 
 // --- Internal helpers ---
@@ -211,17 +228,6 @@ func (e *Editor) newTab() {
 	e.activeIdx = len(e.buffers) - 1
 }
 
-func (e *Editor) closeTab(idx int) {
-	if e.buffers[idx].modified {
-		e.confirmTabIdx = idx
-		e.confirmQuit = false
-		e.confirmMsg = fmt.Sprintf(" Unsaved changes in %q — close anyway? [y/n] ", e.buffers[idx].DisplayName())
-		e.mode = ModeConfirmUnsaved
-		return
-	}
-	e.removeTab(idx)
-}
-
 func (e *Editor) removeTab(idx int) {
 	e.buffers[idx].zeroPassword()
 	if len(e.buffers) == 1 {
@@ -231,98 +237,44 @@ func (e *Editor) removeTab(idx int) {
 	e.buffers = append(e.buffers[:idx], e.buffers[idx+1:]...)
 	if e.activeIdx >= len(e.buffers) {
 		e.activeIdx = len(e.buffers) - 1
+	} else if e.activeIdx > idx {
+		e.activeIdx--
 	}
 }
 
-func (e *Editor) saveCurrentBuffer() {
-	buf := e.currentBuffer()
-	if buf.filename == "" {
-		e.promptLabel = "Save as"
-		e.promptSecret = false
-		e.promptInput = ""
-		e.saveAsEncrypt = false
-		e.mode = ModeFilenamePrompt
-		return
-	}
-	if buf.encrypted {
-		if len(buf.password) > 0 {
-			// Password already known — ask whether to keep or change it.
-			e.confirmMsg = fmt.Sprintf(" %q — change encryption password? [y/n] ", filepath.Base(buf.filename))
-			e.confirmCallback = func() {
-				// y → prompt for a new password.
-				e.promptLabel = "New password for " + filepath.Base(buf.filename)
-				e.promptSecret = true
-				e.promptInput = ""
-				e.pendingBuf = buf
-				e.saveAsEncrypt = true
-				e.mode = ModePasswordPrompt
-			}
-			e.confirmNoCallback = func() {
-				// n → reuse cached password, save silently.
-				e.writeEncrypted(buf, string(buf.password))
-			}
-			e.confirmQuit = false
-			e.mode = ModeConfirmUnsaved
-			return
+func (e *Editor) indexOf(buf *Buffer) int {
+	for i, b := range e.buffers {
+		if b == buf {
+			return i
 		}
-		// No cached password yet — ask for one.
-		e.promptLabel = "Password to save " + filepath.Base(buf.filename)
-		e.promptSecret = true
-		e.promptInput = ""
-		e.pendingBuf = buf
-		e.saveAsEncrypt = true
-		e.mode = ModePasswordPrompt
-		return
 	}
-	e.writePlain(buf)
+	return -1
 }
 
-func (e *Editor) saveCurrentBufferEncrypted() {
-	buf := e.currentBuffer()
-	if buf.filename == "" || !strings.HasSuffix(buf.filename, ".ednx") {
-		// Suggest a .ednx name derived from the current filename.
-		suggested := ""
-		if buf.filename != "" {
-			base := strings.TrimSuffix(filepath.Base(buf.filename), filepath.Ext(buf.filename))
-			suggested = base + ".ednx"
-		}
-		e.promptLabel = "Save encrypted as (original file kept)"
-		e.promptSecret = false
-		e.promptInput = suggested
-		e.saveAsEncrypt = true
-		e.mode = ModeFilenamePrompt
-		return
-	}
-	e.promptLabel = "Encryption password"
-	e.promptSecret = true
-	e.promptInput = ""
-	e.pendingBuf = buf
-	e.saveAsEncrypt = true
-	e.mode = ModePasswordPrompt
-}
-
-func (e *Editor) writePlain(buf *Buffer) {
+func (e *Editor) writePlain(buf *Buffer) bool {
 	if err := writeFileAtomic(buf.filename, []byte(buf.Content()), 0644, 0777); err != nil {
 		e.setError("Save failed: " + err.Error())
-		return
+		return false
 	}
 	buf.MarkSaved()
-	e.setStatus("Saved: " + filepath.Base(buf.filename))
+	e.setStatus("Saved " + filepath.Base(buf.filename))
+	return true
 }
 
-func (e *Editor) writeEncrypted(buf *Buffer, password string) {
+func (e *Editor) writeEncrypted(buf *Buffer, password string) bool {
 	enc, err := crypto.Encrypt([]byte(buf.Content()), password)
 	if err != nil {
 		e.setError("Encryption failed: " + err.Error())
-		return
+		return false
 	}
 	if err := writeFileAtomic(buf.filename, enc, 0600, 0600); err != nil { // never readable by others
 		e.setError("Save failed: " + err.Error())
-		return
+		return false
 	}
 	buf.MarkSaved()
 	buf.encrypted = true
-	e.setStatus("Saved encrypted: " + filepath.Base(buf.filename))
+	e.setStatus("Saved encrypted " + filepath.Base(buf.filename))
+	return true
 }
 
 // --- Read-only ---
@@ -338,9 +290,9 @@ func (e *Editor) toggleReadOnly() {
 	buf := e.currentBuffer()
 	buf.readonly = !buf.readonly
 	if buf.readonly {
-		e.setStatus("Read-only enabled")
+		e.setStatus("Read-only on")
 	} else {
-		e.setStatus("Read-only disabled")
+		e.setStatus("Read-only off")
 	}
 }
 
@@ -353,90 +305,6 @@ func (e *Editor) cycleTheme() {
 	e.setStatus("Theme: " + e.cfg.Theme)
 }
 
-// --- Search ---
-
-func (e *Editor) updateSearchMatches() {
-	matches, err := e.currentBuffer().FindMatches(e.searchTerm, e.caseInsensitive, e.regexMode)
-	if err != nil {
-		e.searchRegex = nil
-		e.matches = nil
-		e.matchIdx = 0
-		e.setError("Invalid regex: " + err.Error())
-		return
-	}
-	// Cache compiled regex for use in replacement expansion.
-	if e.regexMode && e.searchTerm != "" {
-		prefix := ""
-		if e.caseInsensitive {
-			prefix = "(?i)"
-		}
-		e.searchRegex, _ = regexp.Compile(prefix + e.searchTerm)
-	} else {
-		e.searchRegex = nil
-	}
-	e.matches = matches
-	e.matchIdx = 0
-	e.wrapped = false
-	if len(e.matches) > 0 {
-		cur := e.currentBuffer().cursor
-		for i, m := range e.matches {
-			if m.Start.Row > cur.Row || (m.Start.Row == cur.Row && m.Start.Col >= cur.Col) {
-				e.matchIdx = i
-				break
-			}
-		}
-		e.jumpToMatch(e.matchIdx)
-	}
-}
-
-func (e *Editor) jumpToMatch(idx int) {
-	if len(e.matches) == 0 {
-		return
-	}
-	m := e.matches[idx]
-	e.currentBuffer().SetCursor(m.Start.Row, m.Start.Col)
-}
-
-func (e *Editor) nextMatch() {
-	if len(e.matches) == 0 {
-		return
-	}
-	next := (e.matchIdx + 1) % len(e.matches)
-	if next <= e.matchIdx {
-		e.wrapped = true
-	}
-	e.matchIdx = next
-	e.jumpToMatch(e.matchIdx)
-}
-
-func (e *Editor) prevMatch() {
-	if len(e.matches) == 0 {
-		return
-	}
-	prev := (e.matchIdx - 1 + len(e.matches)) % len(e.matches)
-	if prev >= e.matchIdx {
-		e.wrapped = true
-	}
-	e.matchIdx = prev
-	e.jumpToMatch(e.matchIdx)
-}
-
-// --- Navigator ---
-
-func (e *Editor) openNavigator() {
-	startDir := ""
-	if e.currentBuffer().filename != "" {
-		startDir = filepath.Dir(e.currentBuffer().filename)
-	}
-	nav, err := NewNavigatorAt(startDir)
-	if err != nil {
-		e.setError("Cannot open navigator: " + err.Error())
-		return
-	}
-	e.nav = nav
-	e.mode = ModeNavigator
-}
-
 // --- Status ---
 
 func (e *Editor) setStatus(msg string) {
@@ -447,22 +315,4 @@ func (e *Editor) setStatus(msg string) {
 func (e *Editor) setError(msg string) {
 	e.statusMsg = msg
 	e.statusError = true
-}
-
-// --- Helpers ---
-
-func (e *Editor) tryQuit() {
-	var unsaved []string
-	for _, buf := range e.buffers {
-		if buf.modified {
-			unsaved = append(unsaved, buf.DisplayName())
-		}
-	}
-	if len(unsaved) == 0 {
-		e.quit = true
-		return
-	}
-	e.confirmQuit = true
-	e.confirmMsg = fmt.Sprintf(" Unsaved: %s — quit anyway? [y/n] ", strings.Join(unsaved, ", "))
-	e.mode = ModeConfirmUnsaved
 }

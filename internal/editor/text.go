@@ -116,3 +116,72 @@ func dropLastRune(s string) string {
 	_, size := utf8.DecodeLastRuneInString(s)
 	return s[:len(s)-size]
 }
+
+// wrapRow is one screen row of a wrapped line: cells [start, end) drawn
+// after indent blank columns.
+type wrapRow struct{ start, end, indent int }
+
+// wrapLine splits a laid-out line into rows of at most width columns. It
+// breaks after a space where it can, and indents the rows after the first
+// like the line itself (unless that would leave less than half the width).
+func wrapLine(cells []cell, width int) []wrapRow {
+	if width < 1 {
+		width = 1
+	}
+	if len(cells) <= width {
+		return []wrapRow{{0, len(cells), 0}}
+	}
+	lead := 0
+	for lead < len(cells) && cells[lead].r == ' ' {
+		lead++
+	}
+	indent := lead
+	if indent > width/2 {
+		indent = 0
+	}
+	var rows []wrapRow
+	i, ind := 0, 0
+	for {
+		room := width - ind
+		if len(cells)-i <= room {
+			return append(rows, wrapRow{i, len(cells), ind})
+		}
+		cut := i + room
+		minK := i + 1
+		if i == 0 {
+			minK = lead + 1 // never break inside the leading indentation
+		}
+		if c := cells[cut]; c.r == ' ' && !c.ctrl && cut > minK-1 {
+			// The row ends exactly at a word: break at the space after it,
+			// which is left off both rows.
+			rows = append(rows, wrapRow{i, cut, ind})
+			i, ind = cut+1, indent
+			continue
+		}
+		soft := false
+		for k := cut; k > minK; k-- {
+			if c := cells[k-1]; c.r == ' ' && !c.ctrl {
+				cut, soft = k, true
+				break
+			}
+		}
+		if !soft && cells[cut].r == 0 && cut > i+1 {
+			cut-- // don't split a wide character
+		}
+		rows = append(rows, wrapRow{i, cut, ind})
+		i, ind = cut, indent
+	}
+}
+
+// rowOfCell returns which row of rows shows cell index ci, and its column.
+// A position at the end of the line belongs to the last row.
+func rowOfCell(rows []wrapRow, ci int) (row, col int) {
+	row = len(rows) - 1
+	for k := 1; k < len(rows); k++ {
+		if ci < rows[k].start {
+			row = k - 1
+			break
+		}
+	}
+	return row, rows[row].indent + ci - rows[row].start
+}

@@ -14,12 +14,14 @@ import (
 
 func newTestEditor(t *testing.T) (*Editor, tcell.SimulationScreen) {
 	t.Helper()
-	t.Setenv("HOME", t.TempDir()) // never touch the real config
+	t.Setenv("HOME", t.TempDir()) // never touch the real config or recent list
 	s := tcell.NewSimulationScreen("UTF-8")
 	e, err := newWithScreen(config.Default(), s)
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.recent = nil
+	e.root = t.TempDir()
 	s.SetSize(80, 24)
 	t.Cleanup(e.Close)
 	return e, s
@@ -31,6 +33,12 @@ func press(e *Editor, k tcell.Key) {
 		mod = tcell.ModCtrl
 	}
 	e.handleKey(tcell.NewEventKey(k, 0, mod))
+	e.draw() // every key is followed by a frame, as in the real loop
+}
+
+func pressAlt(e *Editor, r rune) {
+	e.handleKey(tcell.NewEventKey(tcell.KeyRune, r, tcell.ModAlt))
+	e.draw()
 }
 
 func typeKeys(e *Editor, s string) {
@@ -43,7 +51,14 @@ func typeKeys(e *Editor, s string) {
 		default:
 			e.handleKey(tcell.NewEventKey(tcell.KeyRune, r, tcell.ModNone))
 		}
+		e.draw()
 	}
+}
+
+func click(e *Editor, x, y int) {
+	e.handleMouse(tcell.NewEventMouse(x, y, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(x, y, tcell.ButtonNone, 0))
+	e.draw()
 }
 
 // screenRow returns what row y of the screen shows.
@@ -58,6 +73,65 @@ func screenRow(s tcell.SimulationScreen, y int) string {
 	}
 	return sb.String()
 }
+
+// screenText returns the whole screen as lines.
+func screenText(s tcell.SimulationScreen) string {
+	_, _, h := s.GetContents()
+	var rows []string
+	for y := 0; y < h; y++ {
+		rows = append(rows, strings.TrimRight(screenRow(s, y), " "))
+	}
+	return strings.Join(rows, "\n")
+}
+
+func findOnScreen(t *testing.T, s tcell.SimulationScreen, want string) (int, int) {
+	t.Helper()
+	_, _, h := s.GetContents()
+	for y := 0; y < h; y++ {
+		row := screenRow(s, y)
+		if i := strings.Index(row, want); i >= 0 {
+			return utf8.RuneCountInString(row[:i]), y
+		}
+	}
+	t.Fatalf("%q not on screen:\n%s", want, screenText(s))
+	return 0, 0
+}
+
+func writeFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeEncrypted(t *testing.T, path, content, pw string) {
+	t.Helper()
+	enc, err := crypto.Encrypt([]byte(content), pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, enc, 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func decryptFile(t *testing.T, path, pw string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := crypto.Decrypt(data, pw)
+	if err != nil {
+		t.Fatalf("decrypt %s: %v", path, err)
+	}
+	return string(plain)
+}
+
+// --- Phase 1 behaviour ---
 
 func TestTypingDiacriticsSavesValidUTF8(t *testing.T) {
 	e, _ := newTestEditor(t)
@@ -103,7 +177,7 @@ func TestOpenMissingFileStartsEmpty(t *testing.T) {
 	}
 }
 
-func TestNewEncryptedFileSavesEncrypted(t *testing.T) {
+func TestNewEncryptedFileAsksForPasswordTwice(t *testing.T) {
 	e, _ := newTestEditor(t)
 	p := filepath.Join(t.TempDir(), "notes.ednx")
 	if err := e.OpenFile(p); err != nil {
@@ -111,33 +185,30 @@ func TestNewEncryptedFileSavesEncrypted(t *testing.T) {
 	}
 	typeKeys(e, "secret ș")
 	press(e, tcell.KeyCtrlS)
-	if e.mode != ModePasswordPrompt {
-		t.Fatalf("mode %v, want password prompt", e.mode)
+	if e.mode != ModeDialog || e.dlg.title != "Set a password" {
+		t.Fatalf("mode %v, want the password dialog", e.mode)
 	}
 	typeKeys(e, "pässwörd\npässwörd\n")
-	data, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	plain, err := crypto.Decrypt(data, "pässwörd")
-	if err != nil || string(plain) != "secret ș" {
-		t.Fatalf("decrypt: %q, %v", plain, err)
+	if got := decryptFile(t, p, "pässwörd"); got != "secret ș" {
+		t.Fatalf("decrypted %q", got)
 	}
 	if info, _ := os.Stat(p); info.Mode().Perm() != 0600 {
 		t.Fatalf("encrypted file mode %v, want 0600", info.Mode().Perm())
 	}
+	if e.mode != ModeEdit {
+		t.Fatalf("dialog still open after saving")
+	}
 }
 
-func TestPasswordPromptBackspaceIsPerCharacter(t *testing.T) {
+func TestPasswordFieldBackspaceIsPerCharacter(t *testing.T) {
 	e, _ := newTestEditor(t)
-	p := filepath.Join(t.TempDir(), "n.ednx")
-	e.OpenFile(p)
+	e.OpenFile(filepath.Join(t.TempDir(), "n.ednx"))
 	typeKeys(e, "x")
 	press(e, tcell.KeyCtrlS)
 	typeKeys(e, "pwș")
 	press(e, tcell.KeyBackspace2)
-	if e.promptInput != "pw" {
-		t.Fatalf("prompt %q, want %q", e.promptInput, "pw")
+	if e.dlg.value != "pw" {
+		t.Fatalf("field %q, want %q", e.dlg.value, "pw")
 	}
 }
 
@@ -158,15 +229,15 @@ func TestBracketedPasteKeepsIndentation(t *testing.T) {
 	}
 }
 
-func TestPasteIntoSearchPrompt(t *testing.T) {
+func TestPasteIntoFindBox(t *testing.T) {
 	e, _ := newTestEditor(t)
 	e.currentBuffer().SetContent("alpha beta\nbeta")
 	press(e, tcell.KeyCtrlF)
 	e.handlePaste(tcell.NewEventPaste(true))
 	typeKeys(e, "beta")
 	e.handlePaste(tcell.NewEventPaste(false))
-	if e.searchTerm != "beta" || len(e.matches) != 2 {
-		t.Fatalf("search %q, %d matches", e.searchTerm, len(e.matches))
+	if e.mode != ModeFind || e.searchTerm != "beta" || len(e.matches) != 2 {
+		t.Fatalf("mode %v search %q, %d matches", e.mode, e.searchTerm, len(e.matches))
 	}
 }
 
@@ -189,22 +260,24 @@ func TestDrawWideCharactersAndCursor(t *testing.T) {
 	}
 }
 
-func TestReplaceAllIsOneUndoFromKeys(t *testing.T) {
+func TestReplaceAllIsOneUndo(t *testing.T) {
 	e, _ := newTestEditor(t)
 	buf := e.currentBuffer()
-	buf.SetContent("a a a")
+	buf.SetContent("a a a yes no")
 	press(e, tcell.KeyCtrlR)
 	typeKeys(e, "a")
-	press(e, tcell.KeyEnter)
-	typeKeys(e, "ș")
-	// 'a' in the replace field means "replace all" once there are matches,
-	// so build the replacement before pressing it.
-	typeKeys(e, "a")
-	if got := buf.Content(); got != "ș ș ș" {
+	press(e, tcell.KeyTab)
+	typeKeys(e, "ș y n a") // y/n/a are plain letters in the With field now
+	pressAlt(e, 'c')       // match case, so "yes" etc. keep their letters
+	press(e, tcell.KeyCtrlA)
+	if got := buf.Content(); got != "ș y n a ș y n a ș y n a yes no" {
 		t.Fatalf("content %q", got)
 	}
+	if e.mode != ModeEdit || !strings.Contains(e.statusMsg, "Replaced 3") {
+		t.Fatalf("mode %v status %q", e.mode, e.statusMsg)
+	}
 	buf.Undo()
-	if got := buf.Content(); got != "a a a" {
+	if got := buf.Content(); got != "a a a yes no" {
 		t.Fatalf("after one undo %q", got)
 	}
 }
@@ -220,5 +293,466 @@ func TestGutterGrowsForLongFiles(t *testing.T) {
 	}
 	if x, _, _ := s.GetCursor(); x != 7 {
 		t.Fatalf("cursor x = %d, want 7", x)
+	}
+}
+
+// --- Look C ---
+
+func TestStatusBarModeLabelAndHints(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(t.TempDir(), "server.go")
+	writeFile(t, p, "package main\n")
+	e.OpenFile(p)
+	typeKeys(e, "x")
+	row := screenRow(s, 23)
+	for _, want := range []string{" EDIT ", "server.go ●", "Go", "1:2", "^P open", "^B files", "F1 keys"} {
+		if !strings.Contains(row, want) {
+			t.Fatalf("status bar %q lacks %q", row, want)
+		}
+	}
+	press(e, tcell.KeyCtrlF)
+	if row := screenRow(s, 23); !strings.HasPrefix(row, " FIND ") {
+		t.Fatalf("status bar %q", row)
+	}
+}
+
+func TestLongLinesWrapAtSpacesWithIndent(t *testing.T) {
+	e, s := newTestEditor(t)
+	s.SetSize(40, 10)
+	buf := e.currentBuffer()
+	buf.SetContent("    alpha beta gamma delta epsilon zeta eta theta")
+	buf.MoveEnd()
+	e.draw()
+	// 35 columns of text: the first row ends after a space, the rest is indented.
+	if got := strings.TrimRight(screenRow(s, 1), " "); got != "   1     alpha beta gamma delta epsilon" {
+		t.Fatalf("row 1 = %q", got)
+	}
+	if got := strings.TrimRight(screenRow(s, 2), " "); got != "         zeta eta theta" {
+		t.Fatalf("row 2 = %q", got)
+	}
+	x, y, _ := s.GetCursor()
+	if x != 23 || y != 2 {
+		t.Fatalf("cursor %d,%d, want 23,2", x, y)
+	}
+}
+
+func TestEncryptFlowCanDeleteOriginal(t *testing.T) {
+	e, s := newTestEditor(t)
+	dir := t.TempDir()
+	orig := filepath.Join(dir, "notes.md")
+	writeFile(t, orig, "db password: river")
+	e.OpenFile(orig)
+	press(e, tcell.KeyCtrlE)
+	d := e.dlg
+	if d == nil || d.step != 1 || d.value != filepath.Join(dir, "notes.ednx") {
+		t.Fatalf("step 1 dialog: %+v", d)
+	}
+	findOnScreen(t, s, "Save encrypted · step 1 of 3")
+	findOnScreen(t, s, "Delete notes.md after saving")
+	if row := screenRow(s, 23); !strings.Contains(row, "ENCRYPT") || !strings.Contains(row, "notes.md → notes.ednx") {
+		t.Fatalf("status bar %q", row)
+	}
+	press(e, tcell.KeyTab) // to the checkbox
+	typeKeys(e, " ")
+	if !d.check.on {
+		t.Fatal("space did not tick the checkbox")
+	}
+	press(e, tcell.KeyEnter)
+	if e.dlg.step != 2 || !e.dlg.secret {
+		t.Fatalf("step 2: %+v", e.dlg)
+	}
+	typeKeys(e, "river-copper-falcon-82")
+	findOnScreen(t, s, "strong")
+	press(e, tcell.KeyEnter)
+	typeKeys(e, "river-copper-falcon")
+	press(e, tcell.KeyEnter)
+	if e.dlg == nil || e.dlg.note != "The passwords don't match." {
+		t.Fatalf("mismatch not reported: %+v", e.dlg)
+	}
+	typeKeys(e, "-82")
+	findOnScreen(t, s, "✓ Passwords match")
+	press(e, tcell.KeyEnter)
+
+	enc := filepath.Join(dir, "notes.ednx")
+	if got := decryptFile(t, enc, "river-copper-falcon-82"); got != "db password: river" {
+		t.Fatalf("decrypted %q", got)
+	}
+	if _, err := os.Stat(orig); err == nil {
+		t.Fatal("notes.md was not deleted")
+	}
+	buf := e.currentBuffer()
+	if buf.filename != enc || !buf.encrypted || e.mode != ModeEdit {
+		t.Fatalf("buffer now %q encrypted=%v mode %v", buf.filename, buf.encrypted, e.mode)
+	}
+	if !strings.Contains(e.statusMsg, "deleted notes.md") {
+		t.Fatalf("status %q", e.statusMsg)
+	}
+	// Ctrl+S now saves with the same password, without asking.
+	typeKeys(e, "!")
+	press(e, tcell.KeyCtrlS)
+	if e.mode != ModeEdit {
+		t.Fatal("Ctrl+S on an unlocked encrypted file asked something")
+	}
+	if got := decryptFile(t, enc, "river-copper-falcon-82"); got != "!db password: river" {
+		t.Fatalf("after Ctrl+S: %q", got)
+	}
+}
+
+func TestEncryptKeepsOriginalByDefault(t *testing.T) {
+	e, _ := newTestEditor(t)
+	dir := t.TempDir()
+	orig := filepath.Join(dir, "a.txt")
+	writeFile(t, orig, "x")
+	e.OpenFile(orig)
+	press(e, tcell.KeyCtrlE)
+	press(e, tcell.KeyEnter)
+	typeKeys(e, "pw\npw\n")
+	if _, err := os.Stat(orig); err != nil {
+		t.Fatal("a.txt was deleted without the box ticked")
+	}
+	decryptFile(t, filepath.Join(dir, "a.ednx"), "pw")
+}
+
+func TestChangePassword(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(t.TempDir(), "s.ednx")
+	writeEncrypted(t, p, "secret", "old")
+	e.OpenFile(p)
+	typeKeys(e, "old\n")
+	press(e, tcell.KeyCtrlE)
+	if e.dlg == nil || e.dlg.title != "Change password" {
+		t.Fatalf("dialog %+v", e.dlg)
+	}
+	typeKeys(e, "new\nnew\n")
+	if got := decryptFile(t, p, "new"); got != "secret" {
+		t.Fatalf("decrypted %q", got)
+	}
+}
+
+func TestUnlockWrongPasswordStaysOpen(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(t.TempDir(), "s.ednx")
+	writeEncrypted(t, p, "the secret", "right")
+	e.OpenFile(p)
+	e.draw()
+	findOnScreen(t, s, "Unlock s.ednx")
+	typeKeys(e, "wrong\n")
+	if e.mode != ModeDialog || !strings.Contains(e.dlg.note, "Wrong password") || e.dlg.value != "" {
+		t.Fatalf("after a wrong password: mode %v dialog %+v", e.mode, e.dlg)
+	}
+	typeKeys(e, "right\n")
+	if got := e.currentBuffer().Content(); got != "the secret" || e.mode != ModeEdit {
+		t.Fatalf("content %q mode %v", got, e.mode)
+	}
+}
+
+func TestUnlockSeveralFilesInTurn(t *testing.T) {
+	e, _ := newTestEditor(t)
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.ednx"), filepath.Join(dir, "b.ednx")
+	writeEncrypted(t, a, "A", "pa")
+	writeEncrypted(t, b, "B", "pb")
+	e.OpenFile(a)
+	e.OpenFile(b)
+	if e.dlg.title != "Unlock a.ednx" {
+		t.Fatalf("first dialog %q", e.dlg.title)
+	}
+	typeKeys(e, "pa\n")
+	if e.dlg == nil || e.dlg.title != "Unlock b.ednx" {
+		t.Fatalf("second dialog %+v", e.dlg)
+	}
+	press(e, tcell.KeyEscape) // close b without unlocking
+	if len(e.buffers) != 1 || e.currentBuffer().Content() != "A" {
+		t.Fatalf("%d buffers, current %q", len(e.buffers), e.currentBuffer().Content())
+	}
+}
+
+func TestQuitDialog(t *testing.T) {
+	e, s := newTestEditor(t)
+	typeKeys(e, "x")
+	press(e, tcell.KeyCtrlQ)
+	if e.mode != ModeDialog || e.quit {
+		t.Fatal("quit with unsaved changes did not ask")
+	}
+	findOnScreen(t, s, "Unsaved changes")
+	findOnScreen(t, s, "Don't save  D")
+	press(e, tcell.KeyEscape)
+	if e.mode != ModeEdit || e.quit {
+		t.Fatal("Esc did not cancel")
+	}
+	press(e, tcell.KeyCtrlQ)
+	typeKeys(e, "d")
+	if !e.quit {
+		t.Fatal("D did not quit")
+	}
+}
+
+func TestSaveAllAsksForUntitledName(t *testing.T) {
+	e, _ := newTestEditor(t)
+	dir := t.TempDir()
+	named := filepath.Join(dir, "named.txt")
+	e.OpenFile(named)
+	typeKeys(e, "one")
+	press(e, tcell.KeyCtrlT)
+	typeKeys(e, "two")
+	press(e, tcell.KeyCtrlQ)
+	press(e, tcell.KeyEnter) // Save all
+	if e.dlg == nil || e.dlg.title != "Save as" {
+		t.Fatalf("expected Save as for the untitled tab, got %+v", e.dlg)
+	}
+	untitled := filepath.Join(dir, "two.txt")
+	typeKeys(e, untitled+"\n")
+	if !e.quit {
+		t.Fatal("did not quit after saving everything")
+	}
+	for p, want := range map[string]string{named: "one", untitled: "two"} {
+		if data, _ := os.ReadFile(p); string(data) != want {
+			t.Fatalf("%s holds %q", p, data)
+		}
+	}
+}
+
+func TestCloseTabAsksAndSaves(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(t.TempDir(), "a.txt")
+	e.OpenFile(p)
+	typeKeys(e, "hello")
+	press(e, tcell.KeyCtrlT)
+	e.activeIdx = 0
+	press(e, tcell.KeyCtrlW)
+	if e.dlg == nil || e.dlg.title != "Close a.txt?" {
+		t.Fatalf("dialog %+v", e.dlg)
+	}
+	press(e, tcell.KeyEnter)
+	if len(e.buffers) != 1 {
+		t.Fatalf("%d tabs left", len(e.buffers))
+	}
+	if data, _ := os.ReadFile(p); string(data) != "hello" {
+		t.Fatalf("saved %q", data)
+	}
+}
+
+func TestSaveAsAsksBeforeReplacing(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(t.TempDir(), "taken.txt")
+	writeFile(t, p, "old")
+	typeKeys(e, "new")
+	press(e, tcell.KeyCtrlS)
+	typeKeys(e, p+"\n")
+	findOnScreen(t, s, "Replace taken.txt?")
+	press(e, tcell.KeyEscape) // back to the name
+	if e.dlg == nil || e.dlg.title != "Save as" {
+		t.Fatalf("Back did not return to Save as: %+v", e.dlg)
+	}
+	press(e, tcell.KeyEnter)
+	press(e, tcell.KeyEnter) // Replace
+	if data, _ := os.ReadFile(p); string(data) != "new" {
+		t.Fatalf("file holds %q", data)
+	}
+}
+
+func TestGoToLine(t *testing.T) {
+	e, _ := newTestEditor(t)
+	e.currentBuffer().SetContent("a\nb\nc\nd")
+	press(e, tcell.KeyCtrlJ)
+	typeKeys(e, "3x\n") // letters are ignored
+	if got := e.currentBuffer().cursor; got != (Pos{2, 0}) || e.mode != ModeEdit {
+		t.Fatalf("cursor %v mode %v", got, e.mode)
+	}
+}
+
+func TestFindBoxNextPreviousAndCase(t *testing.T) {
+	e, s := newTestEditor(t)
+	buf := e.currentBuffer()
+	buf.SetContent("Foo foo FOO")
+	press(e, tcell.KeyCtrlF)
+	typeKeys(e, "foo")
+	findOnScreen(t, s, "1/3")
+	press(e, tcell.KeyEnter)
+	if buf.cursor.Col != 4 {
+		t.Fatalf("Enter: cursor %v", buf.cursor)
+	}
+	press(e, tcell.KeyUp)
+	if buf.cursor.Col != 0 {
+		t.Fatalf("Up: cursor %v", buf.cursor)
+	}
+	pressAlt(e, 'c') // match case
+	if len(e.matches) != 1 {
+		t.Fatalf("match case: %d matches", len(e.matches))
+	}
+	press(e, tcell.KeyEscape)
+	// Ctrl+F again shows the old term selected: typing replaces it.
+	press(e, tcell.KeyCtrlF)
+	typeKeys(e, "FOO")
+	if e.searchTerm != "FOO" {
+		t.Fatalf("term %q", e.searchTerm)
+	}
+}
+
+func TestFinderOpensByFuzzyName(t *testing.T) {
+	e, s := newTestEditor(t)
+	writeFile(t, filepath.Join(e.root, "cmd", "serve.go"), "")
+	writeFile(t, filepath.Join(e.root, "server.go"), "package main")
+	writeFile(t, filepath.Join(e.root, "resolver.go"), "")
+	writeFile(t, filepath.Join(e.root, ".git", "config"), "")
+	press(e, tcell.KeyCtrlP)
+	if e.mode != ModeFinder || len(e.finder.files) != 3 {
+		t.Fatalf("mode %v files %v", e.mode, e.finder.files)
+	}
+	typeKeys(e, "srv")
+	findOnScreen(t, s, "Open file")
+	if got := e.finder.results[0].path; got != "server.go" {
+		t.Fatalf("best match %q", got)
+	}
+	press(e, tcell.KeyEnter)
+	if got := e.currentBuffer().Content(); got != "package main" || e.mode != ModeEdit {
+		t.Fatalf("opened %q mode %v", got, e.mode)
+	}
+}
+
+func TestRecentListSkipsEncryptedFiles(t *testing.T) {
+	e, s := newTestEditor(t)
+	plain := filepath.Join(e.root, "plain.txt")
+	secret := filepath.Join(e.root, "secret.ednx")
+	writeFile(t, plain, "p")
+	writeEncrypted(t, secret, "s", "pw")
+	e.OpenFile(plain)
+	e.OpenFile(secret)
+	typeKeys(e, "pw\n")
+	if len(e.recent) != 1 || !strings.HasSuffix(e.recent[0], "plain.txt") {
+		t.Fatalf("recent = %v", e.recent)
+	}
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".config", "eden", "recent.json"))
+	if strings.Contains(string(data), "secret") || !strings.Contains(string(data), "plain.txt") {
+		t.Fatalf("recent.json = %s", data)
+	}
+	press(e, tcell.KeyCtrlP)
+	findOnScreen(t, s, "RECENT")
+	findOnScreen(t, s, "Encrypted files are never kept in the recent list.")
+}
+
+func TestSidebarOpensFiles(t *testing.T) {
+	e, s := newTestEditor(t)
+	writeFile(t, filepath.Join(e.root, "docs", "guide.md"), "# Guide")
+	writeFile(t, filepath.Join(e.root, "main.go"), "package main")
+	press(e, tcell.KeyCtrlB)
+	if e.mode != ModeSidebar {
+		t.Fatalf("mode %v", e.mode)
+	}
+	findOnScreen(t, s, "FILES")
+	findOnScreen(t, s, "▸ docs")
+	// Rows: root, docs/, main.go. Open docs, then pick guide.md.
+	press(e, tcell.KeyDown)
+	press(e, tcell.KeyRight)
+	findOnScreen(t, s, "▾ docs")
+	press(e, tcell.KeyDown)
+	press(e, tcell.KeyEnter)
+	if got := e.currentBuffer().Content(); got != "# Guide" || e.mode != ModeEdit {
+		t.Fatalf("opened %q mode %v", got, e.mode)
+	}
+	// The text moved right to make room.
+	if got := screenRow(s, 1); !strings.Contains(got, "│   1 # Guide") {
+		t.Fatalf("row 1 = %q", got)
+	}
+	// Ctrl+B gives the list the keyboard, a second Ctrl+B hides it.
+	press(e, tcell.KeyCtrlB)
+	press(e, tcell.KeyCtrlB)
+	if e.side.open || e.mode != ModeEdit {
+		t.Fatalf("sidebar open=%v mode %v", e.side.open, e.mode)
+	}
+}
+
+func TestSidebarNeedsRoom(t *testing.T) {
+	e, s := newTestEditor(t)
+	s.SetSize(60, 20)
+	press(e, tcell.KeyCtrlB)
+	if e.side.open || !strings.Contains(e.statusMsg, "70 columns") {
+		t.Fatalf("open=%v status %q", e.side.open, e.statusMsg)
+	}
+}
+
+func TestMouseTabsAndDragSelect(t *testing.T) {
+	e, s := newTestEditor(t)
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.txt"), filepath.Join(dir, "b.txt")
+	writeFile(t, a, "hello world")
+	writeFile(t, b, "bee")
+	e.OpenFile(a)
+	e.OpenFile(b)
+	e.draw()
+	x, y := findOnScreen(t, s, "a.txt")
+	click(e, x, y)
+	if e.activeIdx != 0 {
+		t.Fatalf("clicking a.txt left tab %d active", e.activeIdx)
+	}
+	// Drag over "world" (columns 11..16 after the 5-column gutter).
+	e.handleMouse(tcell.NewEventMouse(11, 1, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(16, 1, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(16, 1, tcell.ButtonNone, 0))
+	if got := e.currentBuffer().SelectedText(); got != "world" {
+		t.Fatalf("selected %q", got)
+	}
+	// The × of b.txt closes it.
+	e.draw()
+	x, y = findOnScreen(t, s, "b.txt × ")
+	click(e, x+len("b.txt "), y)
+	if len(e.buffers) != 1 {
+		t.Fatalf("%d tabs after clicking ×", len(e.buffers))
+	}
+}
+
+func TestEveryScreenDrawsInEveryTheme(t *testing.T) {
+	for _, name := range ThemeOrder {
+		for _, size := range [][2]int{{80, 24}, {40, 12}, {120, 40}} {
+			e, s := newTestEditor(t)
+			s.SetSize(size[0], size[1])
+			e.cfg.Theme = name
+			e.theme = GetTheme(name)
+			p := filepath.Join(e.root, "x.go")
+			writeFile(t, p, "package main\n\nfunc main() {}\n")
+			e.OpenFile(p)
+			steps := []func(){
+				func() { press(e, tcell.KeyCtrlF); press(e, tcell.KeyEscape) },
+				func() { press(e, tcell.KeyCtrlR); press(e, tcell.KeyEscape) },
+				func() {
+					press(e, tcell.KeyCtrlE)
+					press(e, tcell.KeyEnter)
+					typeKeys(e, "pw")
+					press(e, tcell.KeyEnter)
+					press(e, tcell.KeyEscape) // back to the password
+					press(e, tcell.KeyEscape) // back to the name
+					press(e, tcell.KeyEscape) // cancel
+				},
+				func() { press(e, tcell.KeyCtrlP); press(e, tcell.KeyEscape) },
+				func() { press(e, tcell.KeyCtrlB); press(e, tcell.KeyCtrlB) },
+				func() { press(e, tcell.KeyF1); press(e, tcell.KeyEscape) },
+				func() { press(e, tcell.KeyCtrlJ); press(e, tcell.KeyEscape) },
+				func() { typeKeys(e, "x"); press(e, tcell.KeyCtrlQ); press(e, tcell.KeyEscape) },
+			}
+			for i, step := range steps {
+				step()
+				if e.mode != ModeEdit {
+					t.Fatalf("%s %v step %d: left in mode %v\n%s", name, size, i, e.mode, screenText(s))
+				}
+			}
+		}
+	}
+}
+
+func TestHelpShowsEveryKey(t *testing.T) {
+	e, s := newTestEditor(t)
+	s.SetSize(100, 60)
+	press(e, tcell.KeyF1)
+	for _, line := range helpLines {
+		key, what, ok := strings.Cut(line, "|")
+		if !ok {
+			continue
+		}
+		if textWidth(key) >= helpKeyW {
+			t.Errorf("key %q is wider than the keys column", key)
+		}
+		if !strings.Contains(screenText(s), key+strings.Repeat(" ", helpKeyW-textWidth(key))+what) {
+			t.Errorf("no row shows %q then %q:\n%s", key, what, screenText(s))
+		}
 	}
 }

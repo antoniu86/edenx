@@ -145,7 +145,22 @@ func (b *Buffer) cursorVisualCol(tabWidth int) int {
 
 // lineRows returns how many screen rows line r takes.
 func (b *Buffer) lineRows(r, contentWidth, tabWidth int) int {
-	return visualRows(lineWidth(b.lines[r], tabWidth), contentWidth)
+	if lineWidth(b.lines[r], tabWidth) <= contentWidth {
+		return 1
+	}
+	return len(wrapLine(layoutLine(b.lines[r], tabWidth), contentWidth))
+}
+
+// cursorInLine returns the row within its (wrapped) line that shows the
+// cursor, and the cursor's column on that row.
+func (b *Buffer) cursorInLine(contentWidth, tabWidth int) (row, col int) {
+	ci := b.cursorVisualCol(tabWidth)
+	line := b.lines[b.cursor.Row]
+	if lineWidth(line, tabWidth) <= contentWidth {
+		return 0, min(ci, contentWidth-1)
+	}
+	row, col = rowOfCell(wrapLine(layoutLine(line, tabWidth), contentWidth), ci)
+	return row, min(col, contentWidth-1)
 }
 
 // cursorRowFromTop returns the cursor's screen row counted from the first
@@ -156,7 +171,8 @@ func (b *Buffer) cursorRowFromTop(contentWidth, tabWidth, limit int) int {
 	for r := b.topLine; r < b.cursor.Row && rel < limit; r++ {
 		rel += b.lineRows(r, contentWidth, tabWidth)
 	}
-	return rel + b.cursorVisualCol(tabWidth)/contentWidth
+	row, _ := b.cursorInLine(contentWidth, tabWidth)
+	return rel + row
 }
 
 // UpdateScroll adjusts topLine so the cursor stays visible, accounting for
@@ -174,7 +190,8 @@ func (b *Buffer) UpdateScroll(height, contentWidth, tabWidth int) {
 		return
 	}
 	// Scroll so the cursor sits on the last row: walk up from its line.
-	used := b.cursorVisualCol(tabWidth)/contentWidth + 1
+	row, _ := b.cursorInLine(contentWidth, tabWidth)
+	used := row + 1
 	r := b.cursor.Row
 	for r > 0 {
 		h := b.lineRows(r-1, contentWidth, tabWidth)

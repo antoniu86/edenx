@@ -169,7 +169,7 @@ func init() {
 	// ── Markdown ──────────────────────────────────────────────────────────────
 	for _, ext := range []string{".md", ".markdown"} {
 		syntaxDefs[ext] = &synDef{rules: []synRule{
-			rule(bt+`[^`+bt+`]*`+bt, SynString),    // inline code
+			rule(bt+`[^`+bt+`]*`+bt, SynString),     // inline code
 			rule(`^#{1,6}\s.*`, SynKeyword),         // headings
 			rule(`^\s*[-*+]\s`, SynType),            // list markers
 			rule(`\*\*[^*]+\*\*`, SynBuiltin),       // bold
@@ -210,7 +210,7 @@ func init() {
 		rule(`'[^']*'`, SynString),
 		rule(`\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b`, SynNumber),
 		rule(`\b(true|false)\b`, SynKeyword),
-		rule(`^\[.*\]`, SynType),                          // sections
+		rule(`^\[.*\]`, SynType),                         // sections
 		rule(`^[a-zA-Z_][a-zA-Z0-9_.]*\s*=`, SynBuiltin), // keys
 	}}
 
@@ -221,8 +221,8 @@ func init() {
 			rule(`<!\[CDATA\[.*?\]\]>`, SynString),
 			rule(`"(?:[^"\\]|\\.)*"`, SynString),
 			rule(`'[^']*'`, SynString),
-			rule(`</?\s*[a-zA-Z][a-zA-Z0-9_:.-]*`, SynKeyword), // tags
-			rule(`\b[a-zA-Z][a-zA-Z0-9_:.-]*=`, SynType),       // attributes
+			rule(`</?\s*[a-zA-Z][a-zA-Z0-9_:.-]*`, SynKeyword),                 // tags
+			rule(`\b[a-zA-Z][a-zA-Z0-9_:.-]*=`, SynType),                       // attributes
 			rule(`&[a-zA-Z][a-zA-Z0-9]*;|&#\d+;|&#x[0-9a-fA-F]+;`, SynBuiltin), // entities
 		}}
 	}
@@ -260,9 +260,58 @@ func init() {
 	syntaxDefs[".mk"] = &synDef{rules: []synRule{
 		rule(`#.*`, SynComment),
 		rule(`"(?:[^"\\]|\\.)*"`, SynString),
-		rule(`\$\([^)]*\)`, SynBuiltin),                                                  // $(VAR)
+		rule(`\$\([^)]*\)`, SynBuiltin), // $(VAR)
 		rule(`\b(ifeq|ifneq|ifdef|ifndef|else|endif|include|define|endef|export)\b`, SynKeyword),
-		rule(`^[a-zA-Z_][a-zA-Z0-9_.-]*\s*[:?+]?=`, SynType),   // variable definitions
-		rule(`^[a-zA-Z_][a-zA-Z0-9_.-]*\s*:`, SynKeyword),       // targets
+		rule(`^[a-zA-Z_][a-zA-Z0-9_.-]*\s*[:?+]?=`, SynType), // variable definitions
+		rule(`^[a-zA-Z_][a-zA-Z0-9_.-]*\s*:`, SynKeyword),    // targets
 	}}
+}
+
+// langName returns the language shown in the status bar, or "" for plain text.
+func langName(filename string) string {
+	base := strings.ToLower(filepath.Base(filename))
+	if base == "makefile" || base == "gnumakefile" {
+		return "Makefile"
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".go":
+		return "Go"
+	case ".py":
+		return "Python"
+	case ".js", ".mjs", ".jsx":
+		return "JavaScript"
+	case ".ts", ".tsx":
+		return "TypeScript"
+	case ".json":
+		return "JSON"
+	case ".yml", ".yaml":
+		return "YAML"
+	case ".sh", ".bash", ".zsh":
+		return "Shell"
+	case ".c", ".h":
+		return "C"
+	case ".cpp", ".hpp", ".cc", ".cxx":
+		return "C++"
+	case ".rs":
+		return "Rust"
+	case ".md", ".markdown":
+		return "Markdown"
+	case ".html", ".htm":
+		return "HTML"
+	case ".css", ".scss", ".sass", ".less":
+		return "CSS"
+	case ".toml":
+		return "TOML"
+	case ".xml", ".svg", ".xsl", ".xslt", ".xsd", ".rss", ".atom":
+		return "XML"
+	case ".php":
+		return "PHP"
+	case ".rb", ".rake", ".gemspec":
+		return "Ruby"
+	case ".mk":
+		return "Makefile"
+	case ".ednx":
+		return "Encrypted"
+	}
+	return ""
 }

@@ -6,24 +6,27 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 
 ## Features
 
-- Encrypted file format (`.ednx`) — AES-256-GCM + Argon2
+- Encrypted file format (`.ednx`) — AES-256-GCM + Argon2id, saved in three short steps
+  with a password strength meter; optionally deletes the plain original
+- Open files by name with `Ctrl+P` (fuzzy search, recent files — never encrypted ones)
+- File list sidebar (`Ctrl+B`)
 - Syntax highlighting — Go, Python, JS/TS, Rust, C/C++, Ruby, PHP, HTML, XML, CSS/SCSS, JSON, YAML, TOML, Markdown, Shell, Makefile
-- Incremental search and replace with regex support and capture group expansion
-- Multi-buffer tabbed editing
-- Single-panel file navigator
+- Find and replace box with regex, match case and capture groups (`$1`)
+- Tabs, a status bar that always shows what the keyboard is doing (EDIT, FIND, ENCRYPT …)
 - 8 color themes (including terminal default inheritance)
-- Soft word wrap, auto-indent, configurable tab width
-- Bracket matching highlight
-- Mouse support — click to position, scroll, click tabs
-- Undo / redo, text selection, copy, cut, paste
+- Soft wrap at word boundaries, auto-indent, tab stops, wide characters (CJK, emoji)
+- Mouse — click, drag to select, scroll, click tabs and buttons, × closes a tab
+- Undo / redo word by word, no step limit; a paste or a Replace all is one step
+- Bracketed paste, system clipboard (macOS, Wayland, X11, OSC 52 over SSH)
+- Safe saves (temp file + rename); encrypted files are always private (0600)
 - Read-only mode (`-r` flag or `F3` toggle)
 
 ## Install
 
 **From source (any Linux):**
 ```bash
-git clone https://github.com/edenx/eden
-cd eden
+git clone https://github.com/antoniu86/edenx
+cd edenx
 make && make install
 ```
 
@@ -46,12 +49,19 @@ eden --help               # show all options and shortcuts
 
 ## Shortcuts
 
-### File
+`F1` in the editor shows them all.
+
+### Files
 
 | Key | Action |
 |---|---|
+| `Ctrl+P` | Open a file by name |
+| `Ctrl+B` | File list (sidebar) |
 | `Ctrl+S` | Save |
-| `Ctrl+E` | Save as encrypted `.ednx` |
+| `Ctrl+E` | Save encrypted (`.ednx`) / change password |
+| `Ctrl+N`, `Ctrl+T` | New tab |
+| `Ctrl+W` | Close tab |
+| `Alt+←` / `Alt+→` | Previous / next tab |
 | `Ctrl+Q` | Quit |
 
 ### Edit
@@ -59,49 +69,42 @@ eden --help               # show all options and shortcuts
 | Key | Action |
 |---|---|
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
+| `Shift+Arrow` | Select (or drag with the mouse) |
 | `Ctrl+A` | Select all |
-| `Shift+Arrow` | Extend selection |
-| `Ctrl+C` | Copy selection |
-| `Ctrl+X` | Cut selection |
-| `Ctrl+V` | Paste |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
 | `Ctrl+D` | Duplicate line |
 | `Ctrl+K` | Delete to end of line |
 | `Alt+↑` / `Alt+↓` | Move line up / down |
 
-### Navigation
+### Move
 
 | Key | Action |
 |---|---|
-| `Arrow keys` | Move cursor |
-| `Ctrl+←` / `Ctrl+→` | Jump word left / right |
+| `Ctrl+←` / `Ctrl+→` | Word left / right |
 | `Home` / `End` | Start / end of line |
-| `PgUp` / `PgDn` | Scroll by page |
-| `Ctrl+J` | Jump to line number |
-| `Ctrl+T` | New tab |
-| `Ctrl+W` | Close tab |
-| `Alt+←` / `Alt+→` | Switch tabs |
-| `Ctrl+N` | File navigator |
+| `PgUp` / `PgDn` | Page up / down |
+| `Ctrl+J` | Go to line |
 
-### Search & Replace
+### Find and replace
 
 | Key | Action |
 |---|---|
-| `Ctrl+F` | Search |
-| `Ctrl+R` | Search & Replace |
-| `↑` / `↓` | Previous / next match |
-| `Ctrl+I` | Toggle case-insensitive |
-| `Ctrl+G` | Toggle regex mode |
-| `y` / `n` / `a` | Replace / skip / replace all |
-
-> In regex mode, use `$1`, `$2` etc. in the replacement field for capture groups.
+| `Ctrl+F` | Find |
+| `Ctrl+R` | Find and replace |
+| `Enter` / `↓`, `↑` | Next / previous match |
+| `Tab` | Switch between Find and With |
+| `Enter` in With | Replace this match |
+| `Ctrl+A` | Replace all |
+| `Alt+C` | Match case on / off |
+| `Alt+R` | Regex on / off (`$1`, `$2` in With) |
 
 ### View
 
 | Key | Action |
 |---|---|
-| `F1` | Keyboard shortcut help overlay |
-| `F2` | Cycle theme |
-| `F3` | Toggle read-only mode |
+| `F1` | Keys |
+| `F2` | Next color theme |
+| `F3` | Read-only on / off |
 
 ## Config
 
@@ -113,6 +116,8 @@ eden --help               # show all options and shortcuts
 ```
 
 Themes: `default`, `monokai`, `ocean`, `solarized`, `rose`, `green`, `dark`, `light`
+
+Recently opened files are listed in `~/.config/eden/recent.json` (encrypted files never are).
 
 Tab behaviour:
 - `tab_width` — visual width of a tab / spaces inserted (default: `4`)

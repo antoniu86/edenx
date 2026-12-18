@@ -24,45 +24,45 @@ Options:
   -r, --readonly Open files in read-only mode
 
 Keyboard Shortcuts:
-  FILE
+  FILES
+    Ctrl+P              Open a file by name
+    Ctrl+B              File list (sidebar)
     Ctrl+S              Save
-    Ctrl+E              Save encrypted (.ednx)
+    Ctrl+E              Save encrypted (.ednx) / change password
+    Ctrl+N, Ctrl+T      New tab
+    Ctrl+W              Close tab
+    Alt+← / Alt+→       Previous / next tab
     Ctrl+Q              Quit
 
   EDIT
     Ctrl+Z / Ctrl+Y     Undo / Redo
-    Shift+Arrow         Select text
+    Shift+Arrow         Select text (or drag with the mouse)
     Ctrl+A              Select all
-    Ctrl+C              Copy selection
-    Ctrl+X              Cut selection
-    Ctrl+V              Paste
+    Ctrl+C / X / V      Copy / cut / paste
     Ctrl+D              Duplicate line
     Ctrl+K              Delete to end of line
-    Alt+↑ / Alt+↓      Move line up / down
+    Alt+↑ / Alt+↓       Move line up / down
 
-  NAVIGATION
-    Arrow keys          Move cursor
-    Ctrl+← / Ctrl+→    Jump word left / right
+  MOVE
+    Ctrl+← / Ctrl+→     Word left / right
     Home / End          Start / end of line
-    PgUp / PgDn         Scroll by page
-    Ctrl+J              Jump to line number
-    Ctrl+T              New tab
-    Ctrl+W              Close tab
-    Alt+← / Alt+→      Switch tabs
-    Ctrl+N              File navigator
+    PgUp / PgDn         Page up / down
+    Ctrl+J              Go to line
 
-  SEARCH & REPLACE
-    Ctrl+F              Search
-    Ctrl+R              Search & Replace
-    ↑ / ↓               Previous / next match
-    Ctrl+I              Toggle case-insensitive
-    Ctrl+G              Toggle regex mode ($1 $2 in replace field)
-    y / n / a           Replace / skip / replace all
+  FIND
+    Ctrl+F              Find
+    Ctrl+R              Find and replace
+    Enter / ↓, ↑        Next / previous match
+    Tab                 Switch between Find and With
+    Enter (in With)     Replace this match
+    Ctrl+A              Replace all
+    Alt+C               Match case on / off
+    Alt+R               Regex on / off ($1 $2 in With)
 
   VIEW
-    F1                  In-editor help overlay
-    F2                  Cycle theme
-    F3                  Toggle read-only mode
+    F1                  Keys
+    F2                  Next colour theme
+    F3                  Read-only on / off
 
 Syntax Highlighting:
   Go, Python, JS/TS, Rust, C/C++, Ruby, PHP, HTML, XML,

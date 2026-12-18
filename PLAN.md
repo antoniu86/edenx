@@ -78,13 +78,26 @@ Worth fixing in a format version 2, while keeping version 1 readable:
   instead of hidden, but not converted), passwords in Go strings, search highlight cost with
   many matches, crypto format v2.
 
-**Phase 2 — make it nicer to look at.** Pick a direction from the mockup canvas
-(tab bar, status bar, prompts, find, password dialog, file opening). Then build it.
+**Phase 2 — make it nicer to look at.** DONE 18 Dec 2026: direction C ("Panels") picked from the
+canvas (https://claude.ai/artifact/BDSb7ZRC7diR2KuPLf7Gf8, row "C at 80×24"), with these changes:
+sidebar hidden by default (Ctrl+B, needs 70 columns), Ctrl+P file finder replaces the old
+navigator (Ctrl+N is now New tab), recent files never list encrypted files, no command list
+yet, coloured mode label in the status bar, soft wrap at spaces with the indent kept.
+- Built: tab bar with ◆ for encrypted files, ● for unsaved and a clickable ×; current-line
+  highlight; status bar with mode label, file, language, position and key hints that drop out
+  when narrow; find box at the top right (Enter next, ↑ previous, Tab to With, Enter replaces
+  one, Ctrl+A all, Alt+C case, Alt+R regex; y/n/a are plain letters now; case-insensitive by
+  default); dialogs for save as, replace?, encrypt (3 steps, strength meter, optional delete of
+  the plain file), set/change password (Ctrl+E on an .ednx), unlock (wrong password keeps the
+  dialog open; several encrypted files are asked in turn), close tab, quit (Save all / Don't
+  save), go to line; Ctrl+S on an unlocked .ednx no longer asks about the password; dimmed
+  background behind dialogs; mouse: click tabs/×/buttons/list rows, drag to select; F1 keys list.
+- Colours for panels, fields and labels are derived from each theme, so all 8 themes work.
 
 **Phase 3 — features that matter most for an editor people keep.**
-Pick from: mouse drag to select and double-click a word; current-line highlight; open-file
-fuzzy finder; recent files; "file changed on disk" warning; line endings and trailing-newline
+Pick from: double-click a word; command list in Ctrl+P; "file changed on disk" warning; line endings and trailing-newline
 handling; Save all; reopen where you left off; `.ednx` format v2; GitHub releases + `go install`;
 CI with tests.
 
-**Phase 4 — website** to match (real screenshots of the new look, install options, og-image).
+**Phase 4 — website** to match (docs/index.html still lists the old keys: Ctrl+N navigator,
+y/n/a replace) (real screenshots of the new look, install options, og-image).
