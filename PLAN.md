@@ -124,4 +124,4 @@ passwords kept as bytes and wiped (fields, keys, tabs on close; best effort); .e
 settings stored, header authenticated, unsafe settings refused, v1 read and upgraded on save);
 GitHub Actions: tests on Linux+macOS for every push, release binaries + SHA256SUMS on v* tags
 (checks Makefile VERSION matches the tag).
-Not done: LICENSE file (README and site say MIT, the repo has none).
+LICENSE (MIT, Temian Antoniu Mihai, 2026) added 18 Dec 2026; release archives include it.
