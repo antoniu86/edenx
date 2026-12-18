@@ -38,7 +38,7 @@ make && sudo make install     # PREFIX=/usr/local by default
 **Debian/Ubuntu (.deb):**
 ```bash
 make deb
-sudo apt install ./eden_0.7.0_amd64.deb
+sudo apt install ./eden_0.7.1_amd64.deb
 ```
 
 **On a Mac:** keys with Alt need the Option key to act as Alt. In Terminal.app turn on
