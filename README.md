@@ -19,6 +19,8 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 - Undo / redo word by word, no step limit; a paste or a Replace all is one step
 - Bracketed paste, system clipboard (macOS, Wayland, X11, OSC 52 over SSH)
 - Safe saves (temp file + rename); encrypted files are always private (0600)
+- Notices when another program changes or deletes an open file: untouched files reload,
+  edited ones get a warning bar (Reload / Keep mine), and saving over a newer file asks first
 - Read-only mode (`-r` flag or `F3` toggle)
 
 ## Install
@@ -68,6 +70,7 @@ eden --help               # show all options and shortcuts
 | `Ctrl+B` | File list (sidebar) |
 | `<` / `>` in the file list | Narrower / wider (or drag its border) |
 | `Ctrl+S` | Save |
+| `Ctrl+L` | Reload the file from disk |
 | `Ctrl+E` | Save encrypted (`.ednx`) / change password |
 | `Ctrl+N`, `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |

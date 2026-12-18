@@ -14,6 +14,14 @@ func (e *Editor) gutterWidth() int {
 	return max(4, len(strconv.Itoa(e.currentBuffer().LineCount()))) + 1
 }
 
+// textTop is the first screen row of the text: 1, or 2 under a warning bar.
+func (e *Editor) textTop() int {
+	if b := e.currentBuffer(); b.diskChanged || b.diskGone {
+		return 2
+	}
+	return 1
+}
+
 // textArea returns where the text is drawn: its first column and width.
 func (e *Editor) textArea(w int) (x, width int) {
 	x = e.gutterWidth()
@@ -46,11 +54,14 @@ func (e *Editor) draw() {
 	if e.sideVisible(w) {
 		side = e.sideWidth(w)
 	}
-	contentTop, contentH := 1, h-2
+	contentTop, contentH := e.textTop(), h-1-e.textTop()
 
 	e.drawTabBar(side, w)
 	if side > 0 {
-		e.drawSidebar(contentTop, contentH, side)
+		e.drawSidebar(1, h-2, side)
+	}
+	if contentTop > 1 {
+		e.drawDiskBar(side, 1, w)
 	}
 	e.drawContent(side, contentTop, contentH, w)
 	if e.mode == ModeEdit {
@@ -101,6 +112,9 @@ func (e *Editor) drawTabBar(side, w int) {
 		if b.encrypted {
 			n += 2
 		}
+		if b.diskChanged || b.diskGone {
+			n += 2
+		}
 		return n
 	}
 	// Scroll the tabs so the active one is visible.
@@ -132,6 +146,9 @@ func (e *Editor) drawTabBar(side, w int) {
 			x = e.text(x, 0, w, "◆ ", st(t.Warn, bg))
 		}
 		x = e.text(x, 0, w, label(b), st(fg, bg).Bold(on))
+		if b.diskChanged || b.diskGone {
+			x = e.text(x, 0, w, " ⚠", st(t.Warn, bg))
+		}
 		idx := i
 		if b.modified {
 			x = e.text(x, 0, w, " ● ", st(t.Accent, bg))
@@ -391,6 +408,7 @@ var helpLines = []string{
 	"Ctrl+B|File list (sidebar)",
 	"< / >|In the file list: narrower / wider",
 	"Ctrl+S|Save",
+	"Ctrl+L|Reload the file from disk",
 	"Ctrl+E|Save encrypted (.ednx) / change password",
 	"Ctrl+N, Ctrl+T|New tab",
 	"Ctrl+W|Close tab",

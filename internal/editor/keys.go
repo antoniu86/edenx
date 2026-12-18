@@ -202,6 +202,8 @@ func (e *Editor) handleEditKey(ev *tcell.EventKey) {
 		e.closeTab(e.activeIdx)
 	case tcell.KeyCtrlJ:
 		e.goToLineDialog()
+	case tcell.KeyCtrlL:
+		e.reloadKey()
 
 	case tcell.KeyF1:
 		e.helpScroll = 0

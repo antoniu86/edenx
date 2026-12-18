@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"edenx.dev/eden/internal/config"
@@ -876,4 +877,174 @@ func TestSidebarStatusShowsFullPath(t *testing.T) {
 	// The row itself keeps the end of the name.
 	findOnScreen(t, s, "…")
 	findOnScreen(t, s, "finala.py")
+}
+
+// changeOnDisk rewrites a file as another program would, with a later time.
+func changeOnDisk(t *testing.T, path, content string) {
+	t.Helper()
+	writeFile(t, path, content)
+	later := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestUneditedFileReloadsQuietly(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "log.txt")
+	writeFile(t, p, "one\ntwo")
+	e.OpenFile(p)
+	buf := e.currentBuffer()
+	buf.SetCursor(1, 2)
+	e.checkDisk()
+	if buf.Content() != "one\ntwo" || buf.diskChanged {
+		t.Fatal("nothing changed, but eden reacted")
+	}
+	changeOnDisk(t, p, "one\ntwo\nthree")
+	e.checkDisk()
+	if buf.Content() != "one\ntwo\nthree" || buf.modified || buf.diskChanged {
+		t.Fatalf("content %q modified=%v warned=%v", buf.Content(), buf.modified, buf.diskChanged)
+	}
+	if buf.cursor != (Pos{1, 2}) || !strings.Contains(e.statusMsg, "reloaded") {
+		t.Fatalf("cursor %v status %q", buf.cursor, e.statusMsg)
+	}
+	buf.Undo()
+	if buf.Content() != "one\ntwo" {
+		t.Fatalf("Ctrl+Z after a reload gives %q", buf.Content())
+	}
+}
+
+func TestEditedFileGetsWarningBar(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(e.root, "server.go")
+	writeFile(t, p, "package main")
+	e.OpenFile(p)
+	typeKeys(e, "// mine\n")
+	changeOnDisk(t, p, "package theirs")
+	e.checkDisk()
+	e.draw()
+	buf := e.currentBuffer()
+	if !buf.diskChanged || buf.Content() != "// mine\npackage main" {
+		t.Fatalf("warned=%v content %q", buf.diskChanged, buf.Content())
+	}
+	findOnScreen(t, s, "⚠ server.go changed on disk.")
+	findOnScreen(t, s, "Reload  ^L")
+	findOnScreen(t, s, "Keep mine")
+	if row := screenRow(s, 0); !strings.Contains(row, "server.go ⚠") {
+		t.Fatalf("tab bar %q", row)
+	}
+	if row := screenRow(s, 2); !strings.HasPrefix(row, "   1 // mine") {
+		t.Fatalf("text should start under the bar, row 2 = %q", row)
+	}
+	// Typing still goes to the text.
+	typeKeys(e, "x")
+	if !strings.HasPrefix(buf.Content(), "// mine\nx") {
+		t.Fatalf("typing blocked: %q", buf.Content())
+	}
+	press(e, tcell.KeyCtrlL)
+	if buf.Content() != "package theirs" || buf.diskChanged || buf.modified {
+		t.Fatalf("after Ctrl+L: %q warned=%v modified=%v", buf.Content(), buf.diskChanged, buf.modified)
+	}
+	buf.Undo()
+	if buf.Content() != "// mine\nxpackage main" {
+		t.Fatalf("Ctrl+Z did not bring the edits back: %q", buf.Content())
+	}
+}
+
+func TestKeepMineThenSaveOverwrites(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(e.root, "a.txt")
+	writeFile(t, p, "old")
+	e.OpenFile(p)
+	typeKeys(e, "mine ")
+	changeOnDisk(t, p, "theirs")
+	e.checkDisk()
+	e.draw()
+	x, y := findOnScreen(t, s, "Keep mine")
+	click(e, x+1, y)
+	if e.currentBuffer().diskChanged {
+		t.Fatal("Keep mine did not dismiss the bar")
+	}
+	press(e, tcell.KeyCtrlS)
+	if e.mode != ModeEdit {
+		t.Fatal("save asked again after Keep mine")
+	}
+	if data, _ := os.ReadFile(p); string(data) != "mine old" {
+		t.Fatalf("file holds %q", data)
+	}
+	// Our own save is not mistaken for another program's change.
+	e.checkDisk()
+	if e.currentBuffer().diskChanged {
+		t.Fatal("own save flagged as a change on disk")
+	}
+}
+
+func TestSaveAsksWhenFileChangedSinceOpening(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(e.root, "a.txt")
+	writeFile(t, p, "old")
+	e.OpenFile(p)
+	typeKeys(e, "mine ")
+	changeOnDisk(t, p, "theirs") // before eden's next check
+	press(e, tcell.KeyCtrlS)
+	findOnScreen(t, s, "a.txt changed on disk")
+	typeKeys(e, "r") // Reload theirs
+	if got := e.currentBuffer().Content(); got != "theirs" || e.mode != ModeEdit {
+		t.Fatalf("content %q mode %v", got, e.mode)
+	}
+	press(e, tcell.KeyHome) // the reload kept the cursor at column 5
+	typeKeys(e, "again ")
+	changeOnDisk(t, p, "theirs 2")
+	press(e, tcell.KeyCtrlS)
+	press(e, tcell.KeyEnter) // Save mine
+	if data, _ := os.ReadFile(p); string(data) != "again theirs" {
+		t.Fatalf("file holds %q", data)
+	}
+}
+
+func TestDeletedOnDisk(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(e.root, "gone.txt")
+	writeFile(t, p, "keep me")
+	e.OpenFile(p)
+	os.Remove(p)
+	e.checkDisk()
+	e.draw()
+	buf := e.currentBuffer()
+	if !buf.diskGone || !buf.modified {
+		t.Fatalf("gone=%v modified=%v", buf.diskGone, buf.modified)
+	}
+	findOnScreen(t, s, "⚠ gone.txt was deleted on disk.")
+	press(e, tcell.KeyCtrlS)
+	if data, _ := os.ReadFile(p); string(data) != "keep me" || buf.diskGone {
+		t.Fatalf("Ctrl+S did not save it again: %q gone=%v", data, buf.diskGone)
+	}
+}
+
+func TestEncryptedFileReloadsWithItsPassword(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "s.ednx")
+	writeEncrypted(t, p, "v1", "pw")
+	e.OpenFile(p)
+	typeKeys(e, "pw\n")
+	writeEncrypted(t, p, "v2", "pw")
+	later := time.Now().Add(5 * time.Second)
+	os.Chtimes(p, later, later)
+	e.checkDisk()
+	if got := e.currentBuffer().Content(); got != "v2" {
+		t.Fatalf("content %q", got)
+	}
+}
+
+func TestReadOnlyFileCanReload(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "app.log")
+	writeFile(t, p, "a")
+	e.OpenFile(p)
+	e.MarkAllReadOnly()
+	writeFile(t, p, "a\nb")
+	press(e, tcell.KeyCtrlL)
+	if got := e.currentBuffer().Content(); got != "a\nb" {
+		t.Fatalf("Ctrl+L on a read-only file: %q", got)
+	}
 }

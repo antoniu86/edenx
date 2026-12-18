@@ -64,7 +64,8 @@ type Editor struct {
 	recent   []string // recently opened plain files, newest first
 	hits     []hit    // clickable areas of the last frame
 	mouseBtn tcell.ButtonMask
-	dragSide bool // the file list's border is being dragged
+	dragSide bool          // the file list's border is being dragged
+	diskDone chan struct{} // stops the watcher for files changed on disk
 
 	// Help overlay scroll
 	helpScroll int
@@ -117,6 +118,10 @@ func newWithScreen(cfg *config.Config, screen tcell.Screen) (*Editor, error) {
 
 // Close shuts down the terminal screen and zeros all cached passwords.
 func (e *Editor) Close() {
+	if e.diskDone != nil {
+		close(e.diskDone)
+		e.diskDone = nil
+	}
 	for _, buf := range e.buffers {
 		buf.zeroPassword()
 	}
@@ -127,6 +132,8 @@ func (e *Editor) Close() {
 
 // Run is the main event loop.
 func (e *Editor) Run() error {
+	e.diskDone = make(chan struct{})
+	go e.watchDisk(e.diskDone)
 	for !e.quit {
 		e.draw()
 		ev := e.screen.PollEvent()
@@ -139,6 +146,10 @@ func (e *Editor) Run() error {
 			e.handleMouse(ev)
 		case *tcell.EventPaste:
 			e.handlePaste(ev)
+		case *tcell.EventInterrupt:
+			if _, ok := ev.Data().(diskTick); ok {
+				e.checkDisk()
+			}
 		}
 	}
 	return nil
@@ -201,6 +212,7 @@ func (e *Editor) OpenFile(path string) error {
 	buf.SetContent(string(data))
 	buf.filename = path
 	buf.modified = false
+	buf.noteDisk()
 	e.addRecent(path)
 	return nil
 }
@@ -260,6 +272,7 @@ func (e *Editor) writePlain(buf *Buffer) bool {
 		return false
 	}
 	buf.MarkSaved()
+	buf.noteDisk()
 	e.setStatus("Saved " + filepath.Base(buf.filename))
 	return true
 }
@@ -275,6 +288,7 @@ func (e *Editor) writeEncrypted(buf *Buffer, password string) bool {
 		return false
 	}
 	buf.MarkSaved()
+	buf.noteDisk()
 	buf.encrypted = true
 	e.setStatus("Saved encrypted " + filepath.Base(buf.filename))
 	return true

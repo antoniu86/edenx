@@ -43,6 +43,7 @@ Keyboard Shortcuts:
     Ctrl+P              Open a file or switch tab
     Ctrl+B              File list (sidebar)
     Ctrl+S              Save
+    Ctrl+L              Reload the file from disk
     Ctrl+E              Save encrypted (.ednx) / change password
     Ctrl+N, Ctrl+T      New tab
     Ctrl+W              Close tab

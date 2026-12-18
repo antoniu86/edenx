@@ -77,13 +77,14 @@ func (e *Editor) wheel(n int) {
 func (e *Editor) clickText(x, y int, dragging bool) {
 	w, h := e.screen.Size()
 	textX, cw := e.textArea(w)
-	if y < 1 || y >= h-1 || x < textX-e.gutterWidth() {
+	top := e.textTop()
+	if y < top || y >= h-1 || x < textX-e.gutterWidth() {
 		return
 	}
 	e.mode = ModeEdit
 	buf := e.currentBuffer()
 	tw := e.cfg.TabWidthOrDefault()
-	contentRow := y - 1
+	contentRow := y - top
 	col := max(x-textX, 0)
 
 	row, off := len(buf.lines)-1, len(buf.lines[len(buf.lines)-1])

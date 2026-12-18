@@ -66,6 +66,11 @@ type Buffer struct {
 	password    []byte // cached after first successful decrypt/encrypt; zeroed on close
 	pendingData []byte // raw .ednx bytes pending decryption
 
+	// What eden last saw of the file on disk, and warnings about it.
+	disk        diskState
+	diskChanged bool // changed by another program while edited here
+	diskGone    bool // deleted by another program
+
 	// goalCol is the character column that Up/Down try to keep; -1 when unset.
 	goalCol int
 
@@ -221,6 +226,21 @@ func (b *Buffer) SetContent(s string) {
 	b.redo = nil
 	b.open = nil
 	b.savedDepth = 0
+}
+
+// ReloadText replaces the whole text with s (the file as it is on disk) as
+// one undo step, keeps the cursor where it can, and marks the buffer saved.
+func (b *Buffer) ReloadText(s string) {
+	if s != b.Content() {
+		row, col := b.cursor.Row, b.cursor.Col
+		b.selActive = false
+		b.begin(kindOther)
+		last := len(b.lines) - 1
+		b.replace(Pos{0, 0}, Pos{last, len(b.lines[last])}, s)
+		b.SetCursor(row, col)
+		b.end()
+	}
+	b.MarkSaved()
 }
 
 // MarkSaved records the current state as saved, for clean-undo detection.

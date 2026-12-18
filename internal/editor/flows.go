@@ -25,15 +25,19 @@ func (e *Editor) saveBuffer(buf *Buffer, then func()) {
 	case buf.filename == "":
 		e.saveAsDialog(buf, then)
 	case buf.encrypted && len(buf.password) > 0:
-		if e.writeEncrypted(buf, string(buf.password)) {
-			done()
-		}
+		e.confirmOverwriteDisk(buf, func() {
+			if e.writeEncrypted(buf, string(buf.password)) {
+				done()
+			}
+		})
 	case buf.encrypted:
 		e.passwordSteps(buf, buf.filename, "", 1, 2, "Set a password", nil, then)
 	default:
-		if e.writePlain(buf) {
-			done()
-		}
+		e.confirmOverwriteDisk(buf, func() {
+			if e.writePlain(buf) {
+				done()
+			}
+		})
 	}
 }
 
@@ -258,6 +262,7 @@ func (e *Editor) showNextUnlock() {
 				}
 				buf.SetContent(string(plain))
 				buf.pendingData = nil
+				buf.noteDisk()
 				buf.zeroPassword()
 				buf.password = []byte(d.value)
 				e.closeDialog()

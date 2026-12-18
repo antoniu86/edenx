@@ -95,7 +95,7 @@ yet, coloured mode label in the status bar, soft wrap at spaces with the indent 
 - Colours for panels, fields and labels are derived from each theme, so all 8 themes work.
 
 **Phase 3 — features that matter most for an editor people keep.**
-Pick from: double-click a word; command list in Ctrl+P; "file changed on disk" warning; line endings and trailing-newline
+Pick from: double-click a word; command list in Ctrl+P; line endings and trailing-newline
 handling; Save all; reopen where you left off; `.ednx` format v2; GitHub releases + `go install`;
 CI with tests.
 
@@ -111,3 +111,8 @@ Live 18 Dec 2026; v0.7.0 tagged; `go install edenx.dev/eden@latest` checked (dir
 Alt for tab keys by default); file list width follows the window, can be dragged or set with
 < and > (saved as sidebar_width), names cut in the middle, full path in the status bar.
 On each release, bump VERSION in the Makefile (and the site's version) before tagging.
+
+**File changed on disk** (18 Dec 2026, picked A + quiet reload): every 2 s eden checks open files.
+Untouched ones reload by themselves (one undo step); edited ones get a bar above the text
+(Reload ^L / Keep mine) and ⚠ on the tab; deleted ones say so and count as unsaved; saving over
+a file changed since it was read asks first. Ctrl+L reloads any time (also in read-only).
