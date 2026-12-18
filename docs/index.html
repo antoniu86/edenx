@@ -39,7 +39,7 @@
     "@type": "SoftwareApplication",
     "name": "EdenX",
     "alternateName": "eden",
-    "description": "A fast terminal text editor written in Go with files encrypted by password (.ednx: AES-256-GCM, Argon2id), tabs, a file finder, find and replace with regex, mouse support and 8 colour themes.",
+    "description": "A fast terminal text editor written in Go with files encrypted by password (.ednx: AES-256-GCM, Argon2id), tabs, a file finder and command list, find and replace with regex, a warning when files change on disk, mouse support and 8 colour themes.",
     "url": "https://edenx.dev/",
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS",
@@ -120,8 +120,10 @@
       </figure>
     </div>
     <ul class="facts">
-      <li><strong>AES-256-GCM</strong>Encrypts and seals the text, so a changed file won't open.</li>
-      <li><strong>Argon2id</strong>Turns the password into a key: 3 passes over 64 MB.</li>
+      <li><strong>AES-256-GCM</strong>Encrypts and seals the text with a new random nonce on every save.</li>
+      <li><strong>Argon2id</strong>Turns the password into a key: 3 passes over 64 MB, settings kept in the file.</li>
+      <li><strong>Tamper-evident</strong>The whole file is authenticated: change one byte and it won't open.</li>
+      <li><strong>Wiped from memory</strong>Passwords and keys are overwritten with zeros once eden is done with them.</li>
       <li><strong>Private on disk</strong>Saved so only you can read it (0600), never half-written.</li>
       <li><strong>Never listed</strong>Encrypted files stay out of the recent-files list.</li>
     </ul>
@@ -131,21 +133,29 @@
     <h2>Everything else you'd expect.</h2>
     <div class="grid-2 cards">
       <figure class="card">
-        <img src="img/open.webp" width="1348" height="960" loading="lazy" alt="The Ctrl+P file finder matching server.go, serve.go and service.go for the letters srv" />
-        <figcaption><kbd>Ctrl+P</kbd> opens any file by typing part of its name, switches tabs, and with <kbd>&gt;</kbd> runs any command.</figcaption>
+        <img src="img/tabs.webp" width="1348" height="960" loading="lazy" alt="Ctrl+P listing the open tabs, recent files and files in the folder" />
+        <figcaption><kbd>Ctrl+P</kbd> opens any file by typing part of its name, and switches tabs: Enter goes back to the last one.</figcaption>
+      </figure>
+      <figure class="card">
+        <img src="img/commands.webp" width="1348" height="960" loading="lazy" alt="Ctrl+P with > typed, listing commands such as Save, Save as and Reload from disk with their keys" />
+        <figcaption>Type <kbd>&gt;</kbd> in Ctrl+P for every command — themes, line endings, Save as — with its key.</figcaption>
       </figure>
       <figure class="card">
         <img src="img/find.webp" width="1348" height="960" loading="lazy" alt="The find and replace box replacing Addr with Listen, match 3 of 4 highlighted" />
         <figcaption><kbd>Ctrl+R</kbd> finds and replaces, with regex and $1 groups.</figcaption>
       </figure>
+      <figure class="card">
+        <img src="img/disk.webp" width="1348" height="960" loading="lazy" alt="A bar above the text: server.go changed on disk, with Reload and Keep mine buttons" />
+        <figcaption>Changed by another program? Untouched files reload; edited ones ask: <kbd>Reload</kbd> or keep yours.</figcaption>
+      </figure>
     </div>
     <ul class="list-3">
-      <li><strong>Tabs and a file list</strong>Ctrl+B shows the folder as a tree. Click, or use the arrows.</li>
-      <li><strong>Any language, any letter</strong>Syntax colours for 16 languages. Diacritics, CJK and emoji just work.</li>
+      <li><strong>A file list that fits</strong>Ctrl+B shows the folder as a tree. Drag its edge to make it wider.</li>
+      <li><strong>Any language, any letter</strong>Syntax colours for 16 languages. Diacritics, CJK and emoji just work. Windows line endings stay as they are.</li>
       <li><strong>Undo that makes sense</strong>Word by word, as far back as you like. A paste is one step.</li>
-      <li><strong>Mouse when you want it</strong>Click, double-click a word, drag to select, click tabs and buttons.</li>
+      <li><strong>Mouse when you want it</strong>Click, double-click a word, triple-click a line, drag to select.</li>
       <li><strong>Copy over SSH</strong>Uses your clipboard on macOS, Wayland and X11, and over SSH too.</li>
-      <li><strong>Safe saves</strong>A crash or a full disk never leaves a half-written file. Changed elsewhere? eden notices.</li>
+      <li><strong>Safe saves</strong>A crash or a full disk never leaves a half-written file.</li>
     </ul>
   </section>
 
@@ -206,12 +216,15 @@
     <p class="muted">F1 in eden lists them all.</p>
     <dl class="keys">
       <div><dt>Ctrl+P</dt><dd>Open a file or switch tab</dd></div>
+      <div><dt>Ctrl+P &gt;</dt><dd>Every command</dd></div>
       <div><dt>Ctrl+B</dt><dd>File list</dd></div>
       <div><dt>Ctrl+S</dt><dd>Save</dd></div>
       <div><dt class="amber">Ctrl+E</dt><dd>Save encrypted / change password</dd></div>
       <div><dt>Ctrl+F</dt><dd>Find</dd></div>
       <div><dt>Ctrl+R</dt><dd>Find and replace</dd></div>
+      <div><dt>Ctrl+L</dt><dd>Reload from disk</dd></div>
       <div><dt>Ctrl+Z / Y</dt><dd>Undo / redo</dd></div>
+      <div><dt>Ctrl+T</dt><dd>New tab</dd></div>
       <div><dt>Ctrl+W</dt><dd>Close tab</dd></div>
       <div><dt>Ctrl+Q</dt><dd>Quit</dd></div>
     </dl>

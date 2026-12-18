@@ -77,12 +77,12 @@ code.ednx { color: var(--amber); }
 /* Sections */
 .sub { max-width: 640px; margin: 14px 0 0; color: #b9baad; }
 .grid-2 { margin-top: 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; }
-.grid-3 { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 20px; }
+.grid-3 { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
 .box-text { margin: 0; font-size: 14px; color: var(--muted); }
 .shot { margin: 0; }
 .shot img { border-radius: 10px; border: 1px solid var(--line-2); }
 figcaption { margin-top: 10px; font-size: 14px; color: var(--muted); }
-.facts { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.facts { list-style: none; margin: 28px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .facts li { background: var(--panel); padding: 18px 20px; font-size: 14px; color: var(--muted); }
 .facts strong { display: block; font: 600 15px var(--mono); color: var(--amber); }
 .cards .card { margin: 0; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; }
