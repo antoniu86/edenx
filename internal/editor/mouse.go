@@ -1,6 +1,10 @@
 package editor
 
-import "github.com/gdamore/tcell/v2"
+import (
+	"time"
+
+	"github.com/gdamore/tcell/v2"
+)
 
 const scrollLines = 3 // lines scrolled per wheel tick
 
@@ -72,22 +76,31 @@ func (e *Editor) wheel(n int) {
 	}
 }
 
-// clickText moves the cursor to the character under (x, y); a drag extends
-// the selection from where the button went down.
-func (e *Editor) clickText(x, y int, dragging bool) {
+// Click units: what a drag extends by after a single, double or triple click.
+const (
+	unitChar = iota
+	unitWord
+	unitLine
+)
+
+const multiClickTime = 400 * time.Millisecond
+
+// textPosAt returns the buffer position under screen cell (x, y), or false
+// when (x, y) is not over the text.
+func (e *Editor) textPosAt(x, y int) (Pos, bool) {
 	w, h := e.screen.Size()
 	textX, cw := e.textArea(w)
 	top := e.textTop()
 	if y < top || y >= h-1 || x < textX-e.gutterWidth() {
-		return
+		return Pos{}, false
 	}
-	e.mode = ModeEdit
 	buf := e.currentBuffer()
 	tw := e.cfg.TabWidthOrDefault()
 	contentRow := y - top
 	col := max(x-textX, 0)
 
-	row, off := len(buf.lines)-1, len(buf.lines[len(buf.lines)-1])
+	last := len(buf.lines) - 1
+	p := Pos{last, len(buf.lines[last])}
 	visual := 0
 	for r := buf.topLine; r < len(buf.lines); r++ {
 		cells := layoutLine(buf.lines[r], tw)
@@ -95,30 +108,90 @@ func (e *Editor) clickText(x, y int, dragging bool) {
 		if visual+len(rows) > contentRow {
 			wr := rows[contentRow-visual]
 			idx := wr.start + max(col-wr.indent, 0)
-			last := wr.end
+			end := wr.end
 			if wr.end < len(cells) {
-				last = wr.end - 1 // past the end of a wrapped row: its last character
+				end = wr.end - 1 // past the end of a wrapped row: its last character
 			}
-			idx = min(idx, last)
-			row, off = r, len(buf.lines[r])
+			idx = min(idx, end)
+			p = Pos{r, len(buf.lines[r])}
 			if idx < len(cells) {
-				off = cells[idx].off
+				p.Col = cells[idx].off
 			}
 			break
 		}
 		visual += len(rows)
 	}
+	return p, true
+}
 
-	if dragging {
+// clickText handles the left button over the text: a click places the
+// cursor, a double click selects a word, a triple click the line, and a
+// drag extends the selection by the same unit.
+func (e *Editor) clickText(x, y int, dragging bool) {
+	p, ok := e.textPosAt(x, y)
+	if !ok {
+		return
+	}
+	e.mode = ModeEdit
+	buf := e.currentBuffer()
+	buf.ResetGoalCol()
+
+	if !dragging {
+		now := time.Now()
+		if now.Sub(e.lastClick) < multiClickTime && p.Row == e.lastClickPos.Row &&
+			abs(p.Col-e.lastClickPos.Col) <= 1 && e.clickUnit < unitLine {
+			e.clickUnit++
+		} else {
+			e.clickUnit = unitChar
+		}
+		e.lastClick, e.lastClickPos = now, p
+		switch e.clickUnit {
+		case unitChar:
+			buf.ClearSelection()
+			buf.SetCursor(p.Row, p.Col)
+		case unitWord:
+			e.clickFrom, e.clickTo = buf.WordAt(p)
+			buf.SelectRange(e.clickFrom, e.clickTo)
+		case unitLine:
+			e.clickFrom, e.clickTo = buf.LineRange(p.Row)
+			buf.SelectRange(e.clickFrom, e.clickTo)
+		}
+		return
+	}
+
+	// Dragging: extend from where the button went down, by the click's unit.
+	switch e.clickUnit {
+	case unitChar:
 		if !buf.selActive {
 			buf.StartSelection()
 		}
-	} else {
-		buf.ClearSelection()
+		buf.SetCursor(p.Row, p.Col)
+		if buf.cursor == buf.selAnchor {
+			buf.ClearSelection()
+		}
+	default:
+		from, to := buf.WordAt(p)
+		if e.clickUnit == unitLine {
+			from, to = buf.LineRange(p.Row)
+		}
+		if posLess(from, e.clickFrom) {
+			buf.SelectRange(e.clickTo, from) // dragging up: anchor at the far end
+		} else {
+			buf.SelectRange(e.clickFrom, maxPos(to, e.clickTo))
+		}
 	}
-	buf.ResetGoalCol()
-	buf.SetCursor(row, off)
-	if dragging && buf.cursor == buf.selAnchor {
-		buf.ClearSelection()
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
 	}
+	return n
+}
+
+func maxPos(a, b Pos) Pos {
+	if posLess(a, b) {
+		return b
+	}
+	return a
 }

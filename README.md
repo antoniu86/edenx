@@ -8,14 +8,16 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 
 - Encrypted file format (`.ednx`) — AES-256-GCM + Argon2id, saved in three short steps
   with a password strength meter; optionally deletes the plain original
-- Open files and switch tabs with `Ctrl+P` (fuzzy search, open tabs, recent files — never encrypted ones)
+- Open files and switch tabs with `Ctrl+P` (fuzzy search, open tabs, recent files — never encrypted ones);
+  type `>` there for every command
 - File list sidebar (`Ctrl+B`)
 - Syntax highlighting — Go, Python, JS/TS, Rust, C/C++, Ruby, PHP, HTML, XML, CSS/SCSS, JSON, YAML, TOML, Markdown, Shell, Makefile
 - Find and replace box with regex, match case and capture groups (`$1`)
 - Tabs, a status bar that always shows what the keyboard is doing (EDIT, FIND, ENCRYPT …)
 - 8 color themes (including terminal default inheritance)
 - Soft wrap at word boundaries, auto-indent, tab stops, wide characters (CJK, emoji)
-- Mouse — click, drag to select, scroll, click tabs and buttons, × closes a tab
+- Mouse — click, double-click a word, triple-click a line, drag to select, scroll, click tabs and buttons
+- Windows (CRLF) line endings kept as they are, shown in the status bar
 - Undo / redo word by word, no step limit; a paste or a Replace all is one step
 - Bracketed paste, system clipboard (macOS, Wayland, X11, OSC 52 over SSH)
 - Safe saves (temp file + rename); encrypted files are always private (0600)
@@ -24,6 +26,10 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 - Read-only mode (`-r` flag or `F3` toggle)
 
 ## Install
+
+**Download:** each [release](https://github.com/antoniu86/edenx/releases) has `eden` for Linux
+(amd64, arm64) and macOS (Apple, Intel), with `SHA256SUMS`. On a Mac, a file downloaded with a
+browser is blocked until you run `xattr -d com.apple.quarantine eden` (the binaries aren't signed).
 
 **With Go 1.22 or newer:**
 ```bash
@@ -67,6 +73,7 @@ eden --help               # show all options and shortcuts
 | Key | Action |
 |---|---|
 | `Ctrl+P` | Open a file or switch tab |
+| `Ctrl+P`, then `>` | Every command (themes, line endings, Save as…) |
 | `Ctrl+B` | File list (sidebar) |
 | `<` / `>` in the file list | Narrower / wider (or drag its border) |
 | `Ctrl+S` | Save |
@@ -83,6 +90,7 @@ eden --help               # show all options and shortcuts
 |---|---|
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo |
 | `Shift+Arrow` | Select (or drag with the mouse) |
+| Double-click / triple-click | Select a word / the line |
 | `Ctrl+A` | Select all |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut / paste |
 | `Ctrl+D` | Duplicate line |
@@ -118,6 +126,22 @@ eden --help               # show all options and shortcuts
 | `F1` | Keys |
 | `F2` | Next color theme |
 | `F3` | Read-only on / off |
+
+## Encrypted files (.ednx)
+
+`Ctrl+E` saves a file encrypted with a password; opening it asks for the password.
+
+- The text is encrypted with AES-256-GCM. The key comes from the password through Argon2id
+  (3 passes, 64 MiB), with a new random salt and nonce on every save.
+- Format version 2 (eden 0.7.2+) stores the Argon2 settings in the file and authenticates the
+  whole header, so changing any byte of the file makes it refuse to open. Version 1 files (eden
+  0.6–0.7.1) still open, and are written as version 2 the next time you save them; older eden
+  can't open version 2 files.
+- The password is never written to disk. eden keeps it in memory while the file is open (so
+  `Ctrl+S` doesn't ask again) and overwrites it with zeros when the tab closes or eden quits;
+  password fields and derived keys are wiped too. This is best effort: Go may copy memory behind
+  the scenes, and the terminal itself saw what you typed.
+- Encrypted files are saved readable by you only (0600) and never appear in the recent-files list.
 
 ## Config
 

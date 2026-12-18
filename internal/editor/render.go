@@ -377,6 +377,9 @@ func (e *Editor) drawStatusBar(y, w int) {
 		n := hintsW(right) + textWidth(rightText)
 		if pos != "" {
 			n += textWidth(pos) + 2
+			if buf.crlf {
+				n += 6
+			}
 		}
 		return n + 1
 	}
@@ -390,6 +393,14 @@ func (e *Editor) drawStatusBar(y, w int) {
 	}
 	if pos != "" {
 		rx = e.text(rx, y, w, pos, strong) + 2
+		if buf.crlf {
+			cx := rx
+			rx = e.text(rx, y, w, "CRLF", st(t.Info, t.TabBg).Bold(true)) + 2
+			e.addHit(cx, cx+4, y, func() {
+				buf.SetLineEndings(false)
+				e.setStatus("Line endings: LF from the next save (Ctrl+P > CRLF switches back)")
+			})
+		}
 	}
 	for _, h := range right {
 		rx = e.text(rx, y, w, h.key, strong.Bold(true))
@@ -405,6 +416,7 @@ func (e *Editor) drawStatusBar(y, w int) {
 var helpLines = []string{
 	"#FILES",
 	"Ctrl+P|Open a file or switch tab",
+	"Ctrl+P, then >|Every command (themes, line endings…)",
 	"Ctrl+B|File list (sidebar)",
 	"< / >|In the file list: narrower / wider",
 	"Ctrl+S|Save",
@@ -418,6 +430,7 @@ var helpLines = []string{
 	"#EDIT",
 	"Ctrl+Z / Ctrl+Y|Undo / redo",
 	"Shift+arrows|Select (or drag with the mouse)",
+	"Double-click|Select a word (triple-click: the line)",
 	"Ctrl+A|Select all",
 	"Ctrl+C / X / V|Copy / cut / paste",
 	"Ctrl+D|Duplicate line",

@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v0.7.2 (after bumping VERSION in the Makefile) to build
+# eden for Linux and macOS and publish a GitHub release with the files.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check the Makefile version matches the tag
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have="$(sed -n 's/^VERSION *= *//p' Makefile)"
+          if [ "$have" != "$want" ]; then
+            echo "Makefile says VERSION = $have but the tag is $GITHUB_REF_NAME. Bump the Makefile first."
+            exit 1
+          fi
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os="${target%/*}"; arch="${target#*/}"
+            name="eden-$version-$os-$arch"
+            mkdir -p "dist/$name"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" \
+              go build -trimpath -ldflags "-s -w -X main.Version=$version" -o "dist/$name/eden" .
+            cp README.md "dist/$name/"
+            tar -C dist -czf "dist/$name.tar.gz" "$name"
+          done
+          cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.tar.gz dist/SHA256SUMS \
+            --title "eden $GITHUB_REF_NAME" --generate-notes --verify-tag

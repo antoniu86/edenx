@@ -2,6 +2,8 @@ package editor
 
 import (
 	"path/filepath"
+
+	"edenx.dev/eden/internal/crypto"
 	"slices"
 	"strings"
 	"unicode"
@@ -63,6 +65,7 @@ type Buffer struct {
 	modified    bool
 	encrypted   bool
 	readonly    bool
+	crlf        bool   // the file uses Windows line endings; saved back with them
 	password    []byte // cached after first successful decrypt/encrypt; zeroed on close
 	pendingData []byte // raw .ednx bytes pending decryption
 
@@ -214,6 +217,42 @@ func (b *Buffer) Content() string {
 	return strings.Join(b.lines, "\n")
 }
 
+// FileContent returns the text as it is written to disk, with Windows line
+// endings when the file had them.
+func (b *Buffer) FileContent() string {
+	if b.crlf {
+		return strings.Join(b.lines, "\r\n")
+	}
+	return b.Content()
+}
+
+// fromDisk takes text read from a file. If every line ends with CRLF, it
+// returns the text with plain LF and true; otherwise (LF, or a mix) it
+// returns the text unchanged, so nothing is converted behind your back.
+func fromDisk(s string) (string, bool) {
+	n := strings.Count(s, "\n")
+	if n == 0 || strings.Count(s, "\r\n") != n {
+		return s, false
+	}
+	return strings.ReplaceAll(s, "\r\n", "\n"), true
+}
+
+// LoadText sets the buffer to a file's text, noting its line endings.
+func (b *Buffer) LoadText(s string) {
+	text, crlf := fromDisk(s)
+	b.SetContent(text)
+	b.crlf = crlf
+}
+
+// SetLineEndings switches between LF and CRLF; the file changes on next save.
+func (b *Buffer) SetLineEndings(crlf bool) {
+	if b.crlf != crlf {
+		b.crlf = crlf
+		b.modified = true
+		b.savedDepth = -1
+	}
+}
+
 // SetContent loads s into the buffer, resetting all state.
 func (b *Buffer) SetContent(s string) {
 	b.lines = strings.Split(s, "\n")
@@ -231,6 +270,7 @@ func (b *Buffer) SetContent(s string) {
 // ReloadText replaces the whole text with s (the file as it is on disk) as
 // one undo step, keeps the cursor where it can, and marks the buffer saved.
 func (b *Buffer) ReloadText(s string) {
+	s, b.crlf = fromDisk(s)
 	if s != b.Content() {
 		row, col := b.cursor.Row, b.cursor.Col
 		b.selActive = false
@@ -279,9 +319,7 @@ func (b *Buffer) SelectedText() string {
 
 // zeroPassword overwrites the cached password bytes with zeros and clears the slice.
 func (b *Buffer) zeroPassword() {
-	for i := range b.password {
-		b.password[i] = 0
-	}
+	crypto.Wipe(b.password)
 	b.password = nil
 }
 
@@ -292,6 +330,55 @@ func (b *Buffer) ClearSelection() { b.selActive = false }
 func (b *Buffer) StartSelection() {
 	b.selAnchor = b.cursor
 	b.selActive = true
+}
+
+// SelectRange selects from anchor to cursor (either order).
+func (b *Buffer) SelectRange(anchor, cursor Pos) {
+	b.selAnchor = anchor
+	b.cursor = cursor
+	b.selActive = anchor != cursor
+}
+
+// WordAt returns the start and end of the word (or run of spaces, or of
+// punctuation) at p. At the end of a line it takes the character before.
+func (b *Buffer) WordAt(p Pos) (Pos, Pos) {
+	line := b.lines[p.Row]
+	col := p.Col
+	if col >= len(line) && col > 0 {
+		_, size := utf8.DecodeLastRuneInString(line)
+		col = len(line) - size
+	}
+	if col >= len(line) {
+		return p, p
+	}
+	r, _ := utf8.DecodeRuneInString(line[col:])
+	class := charClass(r)
+	start := col
+	for start > 0 {
+		pr, size := utf8.DecodeLastRuneInString(line[:start])
+		if charClass(pr) != class {
+			break
+		}
+		start -= size
+	}
+	end := col
+	for end < len(line) {
+		nr, size := utf8.DecodeRuneInString(line[end:])
+		if charClass(nr) != class {
+			break
+		}
+		end += size
+	}
+	return Pos{p.Row, start}, Pos{p.Row, end}
+}
+
+// LineRange returns the whole of line row, including its line break when
+// another line follows.
+func (b *Buffer) LineRange(row int) (Pos, Pos) {
+	if row < len(b.lines)-1 {
+		return Pos{row, 0}, Pos{row + 1, 0}
+	}
+	return Pos{row, 0}, Pos{row, len(b.lines[row])}
 }
 
 // SelectAll selects the entire buffer contents.

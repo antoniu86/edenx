@@ -5,7 +5,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	"edenx.dev/eden/internal/crypto"
 	"github.com/gdamore/tcell/v2"
 )
 
@@ -39,7 +41,8 @@ type dialog struct {
 	label    string // above the field
 	hint     string // right of the label, e.g. "Alt+V show"
 	value    string
-	secret   bool
+	secret   bool   // a password: kept in pw, never in value
+	pw       []byte // the password as typed; wiped with wipePw
 	reveal   bool
 	digits   bool // only 0-9 may be typed
 	meter    bool // password strength under the field
@@ -66,8 +69,18 @@ func (e *Editor) openDialog(d *dialog) {
 	e.mode = ModeDialog
 }
 
-// closeDialog closes the open dialog and returns to editing.
+// wipePw overwrites the dialog's password with zeros.
+func (d *dialog) wipePw() {
+	if d != nil {
+		crypto.Wipe(d.pw)
+		d.pw = d.pw[:0]
+	}
+}
+
+// closeDialog closes the open dialog and returns to editing; a password
+// typed into it is wiped.
 func (e *Editor) closeDialog() {
+	e.dlg.wipePw()
 	e.dlg = nil
 	if e.mode == ModeDialog {
 		e.mode = ModeEdit
@@ -118,7 +131,13 @@ func (e *Editor) handleDialogKey(ev *tcell.EventKey) {
 		return
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if d.hasField && !d.focusCheck {
-			d.value = dropLastRune(d.value)
+			if d.secret {
+				_, size := utf8.DecodeLastRune(d.pw)
+				crypto.Wipe(d.pw[len(d.pw)-size:])
+				d.pw = d.pw[:len(d.pw)-size]
+			} else {
+				d.value = dropLastRune(d.value)
+			}
 			d.note = ""
 			if d.onType != nil {
 				d.onType()
@@ -166,7 +185,11 @@ func (e *Editor) dialogType(s string) {
 			return -1
 		}, s)
 	}
-	d.value += s
+	if d.secret {
+		d.pw = append(d.pw, s...)
+	} else {
+		d.value += s
+	}
 	d.note = ""
 	if d.onType != nil {
 		d.onType()
@@ -252,14 +275,17 @@ func (e *Editor) drawDialog(w, h int) {
 		}
 		y++
 		shown := d.value
-		if d.secret && !d.reveal {
-			shown = strings.Repeat("•", len([]rune(d.value)))
+		if d.secret {
+			shown = strings.Repeat("•", utf8.RuneCount(d.pw))
+			if d.reveal {
+				shown = string(d.pw) // only while you ask to see it
+			}
 		}
 		cursorX, cursorY = e.field(x, y, inner, shown), y
 		y++
 	}
 	if d.meter {
-		score, word := passwordStrength(d.value)
+		score, word := passwordStrength(d.pw)
 		col := t.Danger
 		switch {
 		case score >= 0.75:
@@ -271,7 +297,7 @@ func (e *Editor) drawDialog(w, h int) {
 		}
 		barW := inner - 11
 		full := int(math.Round(score * float64(barW)))
-		if d.value == "" {
+		if len(d.pw) == 0 {
 			full, word = 0, ""
 		}
 		cx := e.text(x, y, x+barW, strings.Repeat("█", full), st(col, t.PanelBg))
@@ -317,10 +343,12 @@ func (e *Editor) drawDialog(w, h int) {
 
 // passwordStrength gives a rough 0–1 score and a word for it, from the
 // password's length and the kinds of characters it uses.
-func passwordStrength(pw string) (float64, string) {
+func passwordStrength(pw []byte) (float64, string) {
 	var lower, upper, digit, symbol, other bool
 	seen := map[rune]bool{}
-	for _, r := range pw {
+	for i := 0; i < len(pw); {
+		r, size := utf8.DecodeRune(pw[i:])
+		i += size
 		seen[r] = true
 		switch {
 		case r >= 'a' && r <= 'z':
@@ -344,7 +372,7 @@ func passwordStrength(pw string) (float64, string) {
 			pool += p.n
 		}
 	}
-	n := len([]rune(pw))
+	n := utf8.RuneCount(pw)
 	if n == 0 || pool == 0 {
 		return 0, "too short"
 	}

@@ -35,12 +35,15 @@ type finderItem struct {
 	hits   map[int]bool // byte offsets of path that matched the query
 	score  int
 	recent bool
-	tab    *Buffer // an open tab (listed first when nothing is typed)
+	tab    *Buffer  // an open tab (listed first when nothing is typed)
+	cmd    *command // a command (the query starts with >)
 }
 
 // section names the group an item is listed under when nothing is typed.
 func (it finderItem) section() string {
 	switch {
+	case it.cmd != nil:
+		return "COMMANDS"
 	case it.tab != nil:
 		return "OPEN TABS"
 	case it.recent:
@@ -110,6 +113,10 @@ func (e *Editor) refilter() {
 	f := e.finder
 	f.results = f.results[:0]
 	f.idx, f.top = 0, 0
+	if strings.HasPrefix(f.query, ">") {
+		e.commandResults(f.query[1:])
+		return
+	}
 	if f.query == "" {
 		seen := map[string]bool{}
 		// Open tabs first, so Ctrl+P is also the way to switch tabs. The tab
@@ -239,6 +246,11 @@ func (e *Editor) closeFinder() {
 
 // finderPick switches to a tab, or opens a file.
 func (e *Editor) finderPick(it finderItem) {
+	if it.cmd != nil {
+		e.closeFinder()
+		it.cmd.run()
+		return
+	}
 	if it.tab != nil {
 		e.closeFinder()
 		if i := e.indexOf(it.tab); i >= 0 {
@@ -277,18 +289,21 @@ func (e *Editor) drawFinder(w, h int) {
 	dim := st(t.DimFg, t.PanelBg)
 	maxX := bx + bw - 2
 
-	x := e.text(bx+2, by+1, maxX, "› ", st(t.Accent, t.PanelBg).Bold(true))
-	cx := e.text(x, by+1, maxX-12, f.query, panel.Bold(true))
 	count := strconv.Itoa(len(f.results)) + " of " + strconv.Itoa(len(f.files))
 	if f.truncated {
 		count += "+"
 	}
-	if f.query == "" {
-		count = strconv.Itoa(len(f.files)) + " files"
+	switch {
+	case f.query == "":
+		count = strconv.Itoa(len(f.files)) + " files · > commands"
 		if f.truncated {
 			count = "first " + count
 		}
+	case strings.HasPrefix(f.query, ">"):
+		count = strconv.Itoa(len(f.results)) + " " + plural(len(f.results), "command", "commands")
 	}
+	x := e.text(bx+2, by+1, maxX, "› ", st(t.Accent, t.PanelBg).Bold(true))
+	cx := e.text(x, by+1, maxX-textWidth(count)-2, f.query, panel.Bold(true))
 	e.text(maxX-textWidth(count), by+1, maxX, count, dim)
 	e.hline(bx, by+2, bw, border)
 
@@ -299,7 +314,7 @@ func (e *Editor) drawFinder(w, h int) {
 	}
 	var rows []row
 	for i, it := range f.results {
-		if f.query == "" && (i == 0 || f.results[i-1].section() != it.section()) {
+		if (f.query == "" || f.query == ">") && (i == 0 || f.results[i-1].section() != it.section()) {
 			rows = append(rows, row{label: it.section(), item: -1})
 		}
 		rows = append(rows, row{item: i})
@@ -346,7 +361,7 @@ func (e *Editor) drawFinder(w, h int) {
 		e.fill(bx+1, y, bw-2, st(t.EditorFg, bg))
 		name := it.path
 		dir := ""
-		if i := strings.LastIndexByte(it.path, '/'); i >= 0 {
+		if i := strings.LastIndexByte(it.path, '/'); i >= 0 && it.cmd == nil {
 			name, dir = it.path[i+1:], it.path[:i+1]
 		}
 		x := bx + 3
@@ -372,6 +387,12 @@ func (e *Editor) drawFinder(w, h int) {
 			}
 		}
 		switch {
+		case it.cmd != nil:
+			if it.cmd.current != nil && it.cmd.current() {
+				e.text(maxX-9, y, maxX, "● current", st(t.Accent, bg))
+			} else if it.cmd.key != "" {
+				e.text(maxX-textWidth(it.cmd.key), y, maxX, it.cmd.key, st(t.DimFg, bg))
+			}
 		case it.tab != nil && it.tab == e.currentBuffer():
 			e.text(maxX-7, y, maxX, "current", st(t.DimFg, bg))
 		case it.tab != nil && it.tab.IsModified():

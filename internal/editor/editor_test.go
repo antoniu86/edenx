@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"edenx.dev/eden/internal/config"
 	"edenx.dev/eden/internal/crypto"
 	"github.com/gdamore/tcell/v2"
+	"golang.org/x/crypto/argon2"
 )
 
 func newTestEditor(t *testing.T) (*Editor, tcell.SimulationScreen) {
@@ -110,7 +113,7 @@ func writeFile(t *testing.T, path, content string) {
 
 func writeEncrypted(t *testing.T, path, content, pw string) {
 	t.Helper()
-	enc, err := crypto.Encrypt([]byte(content), pw)
+	enc, err := crypto.Encrypt([]byte(content), []byte(pw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,7 +128,7 @@ func decryptFile(t *testing.T, path, pw string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := crypto.Decrypt(data, pw)
+	plain, err := crypto.Decrypt(data, []byte(pw))
 	if err != nil {
 		t.Fatalf("decrypt %s: %v", path, err)
 	}
@@ -208,8 +211,8 @@ func TestPasswordFieldBackspaceIsPerCharacter(t *testing.T) {
 	press(e, tcell.KeyCtrlS)
 	typeKeys(e, "pwș")
 	press(e, tcell.KeyBackspace2)
-	if e.dlg.value != "pw" {
-		t.Fatalf("field %q, want %q", e.dlg.value, "pw")
+	if string(e.dlg.pw) != "pw" || e.dlg.value != "" {
+		t.Fatalf("field %q (value %q), want %q", e.dlg.pw, e.dlg.value, "pw")
 	}
 }
 
@@ -438,7 +441,7 @@ func TestUnlockWrongPasswordStaysOpen(t *testing.T) {
 	e.draw()
 	findOnScreen(t, s, "Unlock s.ednx")
 	typeKeys(e, "wrong\n")
-	if e.mode != ModeDialog || !strings.Contains(e.dlg.note, "Wrong password") || e.dlg.value != "" {
+	if e.mode != ModeDialog || !strings.Contains(e.dlg.note, "Wrong password") || len(e.dlg.pw) != 0 {
 		t.Fatalf("after a wrong password: mode %v dialog %+v", e.mode, e.dlg)
 	}
 	typeKeys(e, "right\n")
@@ -1046,5 +1049,231 @@ func TestReadOnlyFileCanReload(t *testing.T) {
 	press(e, tcell.KeyCtrlL)
 	if got := e.currentBuffer().Content(); got != "a\nb" {
 		t.Fatalf("Ctrl+L on a read-only file: %q", got)
+	}
+}
+
+func TestDoubleClickSelectsWordTripleClickLine(t *testing.T) {
+	e, _ := newTestEditor(t)
+	buf := e.currentBuffer()
+	buf.SetContent("cfg := Config{Addr: șțăî}\nnext line")
+	e.draw()
+	// "Config" starts at column 7 of the text, which begins after the 5-column gutter.
+	click(e, 5+9, 1)
+	click(e, 5+9, 1)
+	if got := buf.SelectedText(); got != "Config" {
+		t.Fatalf("double click selected %q", got)
+	}
+	click(e, 5+9, 1)
+	if got := buf.SelectedText(); got != "cfg := Config{Addr: șțăî}\n" {
+		t.Fatalf("triple click selected %q", got)
+	}
+	// Diacritics count as letters.
+	click(e, 5+21, 1)
+	time.Sleep(multiClickTime + 50*time.Millisecond)
+	click(e, 5+22, 1)
+	click(e, 5+22, 1)
+	if got := buf.SelectedText(); got != "șțăî" {
+		t.Fatalf("double click on diacritics selected %q", got)
+	}
+}
+
+func TestDragAfterDoubleClickExtendsByWords(t *testing.T) {
+	e, _ := newTestEditor(t)
+	buf := e.currentBuffer()
+	buf.SetContent("alpha beta gamma delta")
+	e.draw()
+	click(e, 5+7, 1) // in "beta"
+	e.handleMouse(tcell.NewEventMouse(5+7, 1, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(5+12, 1, tcell.Button1, 0)) // into "gamma"
+	e.handleMouse(tcell.NewEventMouse(5+12, 1, tcell.ButtonNone, 0))
+	if got := buf.SelectedText(); got != "beta gamma" {
+		t.Fatalf("selected %q", got)
+	}
+}
+
+func TestSlowClicksDoNotSelect(t *testing.T) {
+	e, _ := newTestEditor(t)
+	buf := e.currentBuffer()
+	buf.SetContent("alpha beta")
+	e.draw()
+	click(e, 5+7, 1)
+	time.Sleep(multiClickTime + 50*time.Millisecond)
+	click(e, 5+7, 1)
+	if buf.selActive {
+		t.Fatalf("two slow clicks selected %q", buf.SelectedText())
+	}
+}
+
+func TestCRLFFilesKeepTheirLineEndings(t *testing.T) {
+	e, s := newTestEditor(t)
+	p := filepath.Join(e.root, "win.txt")
+	writeFile(t, p, "one\r\ntwo\r\n")
+	e.OpenFile(p)
+	buf := e.currentBuffer()
+	if buf.Content() != "one\ntwo\n" || !buf.crlf {
+		t.Fatalf("content %q crlf=%v", buf.Content(), buf.crlf)
+	}
+	e.draw()
+	if strings.Contains(screenRow(s, 1), "^M") || !strings.Contains(screenRow(s, 23), "CRLF") {
+		t.Fatalf("row 1 %q, status %q", screenRow(s, 1), screenRow(s, 23))
+	}
+	buf.MoveEnd()
+	typeKeys(e, "!")
+	press(e, tcell.KeyCtrlS)
+	if data, _ := os.ReadFile(p); string(data) != "one!\r\ntwo\r\n" {
+		t.Fatalf("saved %q", data)
+	}
+	// Clicking CRLF switches the file to LF.
+	x, y := findOnScreen(t, s, "CRLF")
+	click(e, x, y)
+	press(e, tcell.KeyCtrlS)
+	if data, _ := os.ReadFile(p); string(data) != "one!\ntwo\n" {
+		t.Fatalf("after switching to LF: %q", data)
+	}
+}
+
+func TestMixedLineEndingsAreLeftAlone(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "mixed.txt")
+	writeFile(t, p, "a\r\nb\nc")
+	e.OpenFile(p)
+	buf := e.currentBuffer()
+	if buf.crlf || buf.Content() != "a\r\nb\nc" {
+		t.Fatalf("crlf=%v content %q", buf.crlf, buf.Content())
+	}
+	press(e, tcell.KeyCtrlS)
+	if data, _ := os.ReadFile(p); string(data) != "a\r\nb\nc" {
+		t.Fatalf("saved %q", data)
+	}
+}
+
+func TestCtrlPCommands(t *testing.T) {
+	e, s := newTestEditor(t)
+	press(e, tcell.KeyCtrlP)
+	findOnScreen(t, s, "> commands")
+	typeKeys(e, ">")
+	findOnScreen(t, s, "COMMANDS")
+	findOnScreen(t, s, "Ctrl+E")
+	if got := e.finder.results[0].path; got != "Save" {
+		t.Fatalf("first command %q", got)
+	}
+	typeKeys(e, "theme: oce")
+	if got := e.finder.results[0].path; got != "Theme: ocean" {
+		t.Fatalf("best match %q", got)
+	}
+	press(e, tcell.KeyEnter)
+	if e.cfg.Theme != "ocean" || e.mode != ModeEdit {
+		t.Fatalf("theme %q mode %v", e.cfg.Theme, e.mode)
+	}
+	// The theme in force is marked.
+	press(e, tcell.KeyCtrlP)
+	typeKeys(e, ">theme")
+	findOnScreen(t, s, "● current")
+	press(e, tcell.KeyEscape)
+	// A command that opens a dialog.
+	press(e, tcell.KeyCtrlP)
+	typeKeys(e, ">go to")
+	press(e, tcell.KeyEnter)
+	if e.mode != ModeDialog || e.dlg.title != "Go to line" {
+		t.Fatalf("mode %v dialog %+v", e.mode, e.dlg)
+	}
+}
+
+func TestCtrlPCommandSetsCRLF(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "a.txt")
+	writeFile(t, p, "x\ny\n")
+	e.OpenFile(p)
+	press(e, tcell.KeyCtrlP)
+	typeKeys(e, ">crlf\n")
+	press(e, tcell.KeyCtrlS)
+	if data, _ := os.ReadFile(p); string(data) != "x\r\ny\r\n" {
+		t.Fatalf("saved %q", data)
+	}
+}
+
+func allZero(b []byte) bool {
+	for _, c := range b[:cap(b)] {
+		if c != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func TestPasswordsAreWipedAfterUse(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "n.ednx")
+	e.OpenFile(p)
+	typeKeys(e, "x")
+	press(e, tcell.KeyCtrlS)
+	first := e.dlg
+	typeKeys(e, "pässwörd\n")
+	second := e.dlg
+	typeKeys(e, "pässwörd\n")
+	if !allZero(first.pw) || !allZero(second.pw) {
+		t.Fatalf("password left in memory: %q / %q", first.pw[:cap(first.pw)], second.pw[:cap(second.pw)])
+	}
+	if string(e.currentBuffer().password) != "pässwörd" {
+		t.Fatal("the open file should keep its password for Ctrl+S")
+	}
+
+	// Unlocking: a wrong try and the right one are both wiped from the field.
+	e2, _ := newTestEditor(t)
+	writeEncrypted(t, filepath.Join(e2.root, "s.ednx"), "x", "right")
+	e2.OpenFile(filepath.Join(e2.root, "s.ednx"))
+	d := e2.dlg
+	typeKeys(e2, "wrong\n")
+	if !allZero(d.pw) {
+		t.Fatalf("wrong password left in the field: %q", d.pw[:cap(d.pw)])
+	}
+	typeKeys(e2, "right\n")
+	if !allZero(d.pw) {
+		t.Fatalf("password left in the unlock field: %q", d.pw[:cap(d.pw)])
+	}
+	// Closing eden wipes the passwords of open files.
+	kept := e2.currentBuffer().password
+	e2.Close()
+	if !allZero(kept) {
+		t.Fatal("Close did not wipe the file's password")
+	}
+}
+
+// writeV1 writes an .ednx file in the old format (eden 0.6–0.7.1).
+func writeV1(t *testing.T, path, content, pw string) {
+	t.Helper()
+	salt, nonce := make([]byte, 32), make([]byte, 12)
+	key := argon2.IDKey([]byte(pw), salt, 3, 64*1024, 4, 32)
+	block, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(block)
+	out := append([]byte("EDNX"), 1)
+	out = append(out, salt...)
+	out = append(out, nonce...)
+	if err := os.WriteFile(path, gcm.Seal(out, nonce, []byte(content), nil), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOldEncryptedFilesUpgradeWhenSaved(t *testing.T) {
+	e, _ := newTestEditor(t)
+	p := filepath.Join(e.root, "old.ednx")
+	writeV1(t, p, "from 0.7.1", "pw")
+	e.OpenFile(p)
+	typeKeys(e, "pw\n")
+	if got := e.currentBuffer().Content(); got != "from 0.7.1" {
+		t.Fatalf("v1 file opened as %q", got)
+	}
+	data, _ := os.ReadFile(p)
+	if crypto.Version(data) != 1 {
+		t.Fatal("opening alone should not rewrite the file")
+	}
+	typeKeys(e, "!")
+	press(e, tcell.KeyCtrlS)
+	data, _ = os.ReadFile(p)
+	if crypto.Version(data) != 2 {
+		t.Fatalf("saved as version %d, want 2", crypto.Version(data))
+	}
+	if got := decryptFile(t, p, "pw"); got != "!from 0.7.1" {
+		t.Fatalf("v2 file holds %q", got)
 	}
 }

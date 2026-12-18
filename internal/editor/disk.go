@@ -108,7 +108,7 @@ func (e *Editor) reloadFromDisk(b *Buffer) bool {
 	}
 	text := string(data)
 	if crypto.IsEncrypted(data) {
-		plain, err := crypto.Decrypt(data, string(b.password))
+		plain, err := crypto.Decrypt(data, b.password)
 		if err != nil {
 			e.setError(filepath.Base(b.filename) + " changed on disk and doesn't open with your password")
 			b.diskChanged = true

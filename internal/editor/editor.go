@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"edenx.dev/eden/internal/config"
 	"edenx.dev/eden/internal/crypto"
@@ -64,8 +65,14 @@ type Editor struct {
 	recent   []string // recently opened plain files, newest first
 	hits     []hit    // clickable areas of the last frame
 	mouseBtn tcell.ButtonMask
-	dragSide bool          // the file list's border is being dragged
-	diskDone chan struct{} // stops the watcher for files changed on disk
+	dragSide bool // the file list's border is being dragged
+
+	// Double and triple clicks.
+	lastClick          time.Time
+	lastClickPos       Pos
+	clickUnit          int
+	clickFrom, clickTo Pos           // what the double/triple click selected
+	diskDone           chan struct{} // stops the watcher for files changed on disk
 
 	// Help overlay scroll
 	helpScroll int
@@ -125,8 +132,10 @@ func (e *Editor) Close() {
 	for _, buf := range e.buffers {
 		buf.zeroPassword()
 	}
+	e.dlg.wipePw()
 	if e.screen != nil {
 		e.screen.Fini()
+		e.screen = nil // Close may be called again
 	}
 }
 
@@ -209,7 +218,7 @@ func (e *Editor) OpenFile(path string) error {
 		return nil
 	}
 
-	buf.SetContent(string(data))
+	buf.LoadText(string(data))
 	buf.filename = path
 	buf.modified = false
 	buf.noteDisk()
@@ -267,7 +276,7 @@ func (e *Editor) indexOf(buf *Buffer) int {
 }
 
 func (e *Editor) writePlain(buf *Buffer) bool {
-	if err := writeFileAtomic(buf.filename, []byte(buf.Content()), 0644, 0777); err != nil {
+	if err := writeFileAtomic(buf.filename, []byte(buf.FileContent()), 0644, 0777); err != nil {
 		e.setError("Save failed: " + err.Error())
 		return false
 	}
@@ -277,8 +286,8 @@ func (e *Editor) writePlain(buf *Buffer) bool {
 	return true
 }
 
-func (e *Editor) writeEncrypted(buf *Buffer, password string) bool {
-	enc, err := crypto.Encrypt([]byte(buf.Content()), password)
+func (e *Editor) writeEncrypted(buf *Buffer, password []byte) bool {
+	enc, err := crypto.Encrypt([]byte(buf.FileContent()), password)
 	if err != nil {
 		e.setError("Encryption failed: " + err.Error())
 		return false

@@ -112,7 +112,7 @@ func TestPasswordStrength(t *testing.T) {
 		{"aaaaaaaaaa", "weak"},
 		{"river-copper-falcon-82", "strong"},
 	} {
-		if _, got := passwordStrength(c.pw); got != c.want {
+		if _, got := passwordStrength([]byte(c.pw)); got != c.want {
 			t.Errorf("strength(%q) = %q, want %q", c.pw, got, c.want)
 		}
 	}

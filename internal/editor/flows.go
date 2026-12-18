@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"bytes"
+	"crypto/subtle"
 	"errors"
 	"io/fs"
 	"os"
@@ -26,7 +28,7 @@ func (e *Editor) saveBuffer(buf *Buffer, then func()) {
 		e.saveAsDialog(buf, then)
 	case buf.encrypted && len(buf.password) > 0:
 		e.confirmOverwriteDisk(buf, func() {
-			if e.writeEncrypted(buf, string(buf.password)) {
+			if e.writeEncrypted(buf, buf.password) {
 				done()
 			}
 		})
@@ -178,11 +180,11 @@ func (e *Editor) passwordSteps(buf *Buffer, target, deletePath string, step, ste
 		statusLeft: status, statusRight: encryptStatusRight}
 	cancel := dlgButton{label: "Cancel", key: "Esc", run: e.closeDialog}
 	if back != nil {
-		cancel = dlgButton{label: "Back", key: "Esc", run: back}
+		cancel = dlgButton{label: "Back", key: "Esc", run: func() { first.wipePw(); back() }}
 	}
 	first.buttons = []dlgButton{
 		{label: "Next", key: "⏎", kind: btnPrimary, run: func() {
-			if first.value == "" {
+			if len(first.pw) == 0 {
 				first.note = "Type a password."
 				return
 			}
@@ -194,12 +196,12 @@ func (e *Editor) passwordSteps(buf *Buffer, target, deletePath string, step, ste
 }
 
 func (e *Editor) repeatPassword(buf *Buffer, target, deletePath string, first *dialog, then func()) {
-	pw := first.value
+	pw := first.pw
 	d := &dialog{mode: "ENCRYPT", title: first.title, step: first.step + 1, steps: first.steps, tone: toneWarn,
 		hasField: true, label: "Type the password again", hint: "Alt+V show", secret: true,
 		statusLeft: first.statusLeft, statusRight: first.statusRight}
 	d.onType = func() {
-		if d.value == pw {
+		if subtle.ConstantTimeCompare(d.pw, pw) == 1 {
 			d.note, d.noteOK = "✓ Passwords match", true
 		}
 	}
@@ -209,19 +211,22 @@ func (e *Editor) repeatPassword(buf *Buffer, target, deletePath string, first *d
 	}
 	d.buttons = []dlgButton{
 		{label: saveLabel, key: "⏎", kind: btnPrimary, run: func() {
-			if d.value != pw {
+			if subtle.ConstantTimeCompare(d.pw, pw) != 1 {
 				d.note, d.noteOK = "The passwords don't match.", false
 				return
 			}
+			newPw := bytes.Clone(pw)
+			first.wipePw() // the repeat is wiped by closeDialog
 			old, oldEnc := buf.filename, buf.encrypted
 			buf.filename = target
 			e.closeDialog()
-			if !e.writeEncrypted(buf, pw) {
+			if !e.writeEncrypted(buf, newPw) {
+				crypto.Wipe(newPw)
 				buf.filename, buf.encrypted = old, oldEnc
 				return
 			}
 			buf.zeroPassword()
-			buf.password = []byte(pw)
+			buf.password = newPw
 			if deletePath != "" && !sameFile(deletePath, target) {
 				if err := os.Remove(deletePath); err != nil && !errors.Is(err, fs.ErrNotExist) {
 					e.setError("Saved encrypted, but couldn't delete " + filepath.Base(deletePath) + ": " + err.Error())
@@ -234,7 +239,7 @@ func (e *Editor) repeatPassword(buf *Buffer, target, deletePath string, first *d
 				then()
 			}
 		}},
-		{label: "Back", key: "Esc", run: func() { e.openDialog(first) }},
+		{label: "Back", key: "Esc", run: func() { d.wipePw(); e.openDialog(first) }},
 	}
 	e.openDialog(d)
 }
@@ -254,17 +259,17 @@ func (e *Editor) showNextUnlock() {
 			statusLeft: name, statusRight: encryptStatusRight}
 		d.buttons = []dlgButton{
 			{label: "Unlock", key: "⏎", kind: btnPrimary, run: func() {
-				plain, err := crypto.Decrypt(buf.pendingData, d.value)
+				plain, err := crypto.Decrypt(buf.pendingData, d.pw)
 				if err != nil {
-					d.value = ""
+					d.wipePw()
 					d.note, d.noteOK = "Wrong password, or the file is damaged.", false
 					return
 				}
-				buf.SetContent(string(plain))
+				buf.LoadText(string(plain))
 				buf.pendingData = nil
 				buf.noteDisk()
 				buf.zeroPassword()
-				buf.password = []byte(d.value)
+				buf.password = bytes.Clone(d.pw)
 				e.closeDialog()
 				e.setStatus("Unlocked " + name)
 				e.showNextUnlock()

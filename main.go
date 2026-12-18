@@ -41,6 +41,7 @@ Options:
 Keyboard Shortcuts:
   FILES
     Ctrl+P              Open a file or switch tab
+    Ctrl+P, then >      Every command (themes, line endings, Save as…)
     Ctrl+B              File list (sidebar)
     Ctrl+S              Save
     Ctrl+L              Reload the file from disk
@@ -53,6 +54,7 @@ Keyboard Shortcuts:
   EDIT
     Ctrl+Z / Ctrl+Y     Undo / Redo
     Shift+Arrow         Select text (or drag with the mouse)
+    Double-click        Select a word (triple-click: the line)
     Ctrl+A              Select all
     Ctrl+C / X / V      Copy / cut / paste
     Ctrl+D              Duplicate line

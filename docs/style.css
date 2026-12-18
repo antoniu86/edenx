@@ -77,7 +77,8 @@ code.ednx { color: var(--amber); }
 /* Sections */
 .sub { max-width: 640px; margin: 14px 0 0; color: #b9baad; }
 .grid-2 { margin-top: 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 24px; }
-.grid-3 { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
+.grid-3 { margin-top: 28px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 20px; }
+.box-text { margin: 0; font-size: 14px; color: var(--muted); }
 .shot { margin: 0; }
 .shot img { border-radius: 10px; border: 1px solid var(--line-2); }
 figcaption { margin-top: 10px; font-size: 14px; color: var(--muted); }

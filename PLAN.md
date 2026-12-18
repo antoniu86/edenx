@@ -95,7 +95,7 @@ yet, coloured mode label in the status bar, soft wrap at spaces with the indent 
 - Colours for panels, fields and labels are derived from each theme, so all 8 themes work.
 
 **Phase 3 — features that matter most for an editor people keep.**
-Pick from: double-click a word; command list in Ctrl+P; line endings and trailing-newline
+Pick from: line endings and trailing-newline
 handling; Save all; reopen where you left off; `.ednx` format v2; GitHub releases + `go install`;
 CI with tests.
 
@@ -116,3 +116,12 @@ On each release, bump VERSION in the Makefile (and the site's version) before ta
 Untouched ones reload by themselves (one undo step); edited ones get a bar above the text
 (Reload ^L / Keep mine) and ⚠ on the tab; deleted ones say so and count as unsaved; saving over
 a file changed since it was read asks first. Ctrl+L reloads any time (also in read-only).
+
+**Batch for 0.7.2** (18 Dec 2026, choices: commands after >, keep CRLF, Linux+macOS downloads,
+upgrade .ednx v1 on save): double-click word / triple-click line (drag extends by unit); Ctrl+P >
+commands (incl. themes by name, line endings, Save as); CRLF files kept and shown, switchable;
+passwords kept as bytes and wiped (fields, keys, tabs on close; best effort); .ednx v2 (Argon2
+settings stored, header authenticated, unsafe settings refused, v1 read and upgraded on save);
+GitHub Actions: tests on Linux+macOS for every push, release binaries + SHA256SUMS on v* tags
+(checks Makefile VERSION matches the tag).
+Not done: LICENSE file (README and site say MIT, the repo has none).
