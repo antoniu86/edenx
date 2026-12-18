@@ -9,7 +9,7 @@ func (e *Editor) handleMouse(ev *tcell.EventMouse) {
 	btn := ev.Buttons()
 	_, h := e.screen.Size()
 	w, _ := e.screen.Size()
-	contentWidth := w - lineNumWidth
+	contentWidth := w - e.gutterWidth()
 	contentTop := 1
 
 	switch {
@@ -17,7 +17,7 @@ func (e *Editor) handleMouse(ev *tcell.EventMouse) {
 		e.scrollUp(scrollLines)
 	case btn&tcell.WheelDown != 0:
 		e.scrollDown(scrollLines)
-	case btn&tcell.Button1 != 0:
+	case btn&tcell.Button1 != 0 && e.mode == ModeEdit: // not behind a prompt or overlay
 		if y == 0 {
 			e.handleTabBarClick(x)
 		} else if y >= contentTop && y < h-1 {
@@ -30,16 +30,12 @@ func (e *Editor) handleMouse(ev *tcell.EventMouse) {
 func (e *Editor) handleTabBarClick(x int) {
 	pos := 0
 	for i, buf := range e.buffers {
-		label := []rune(" " + buf.TabLabel() + " ")
-		end := pos + len(label)
+		end := pos + textWidth(" "+buf.TabLabel()+" ")
 		if x >= pos && x < end {
 			e.activeIdx = i
 			return
 		}
-		pos = end
-		if i != e.activeIdx {
-			pos++ // │ separator
-		}
+		pos = end + 1 // │ separator
 	}
 }
 
@@ -55,25 +51,24 @@ func (e *Editor) handleContentClick(sx, contentRow, contentWidth int) {
 	// Walk visual rows from topLine to find which buffer line the click lands on.
 	visual := 0
 	for r := buf.topLine; r < len(buf.lines); r++ {
-		runes, byteAt := expandTabs(buf.lines[r], tw)
-		vrows := visualRows(len(runes), contentWidth)
+		cells := layoutLine(buf.lines[r], tw)
+		vrows := visualRows(len(cells), contentWidth)
 
 		if visual+vrows > contentRow {
-			chunk := contentRow - visual     // which wrapped chunk within the line
-			col := sx - lineNumWidth         // column within the content area
+			chunk := contentRow - visual // which wrapped chunk within the line
+			col := sx - e.gutterWidth()  // column within the content area
 			if col < 0 {
 				col = 0
 			}
-			displayIdx := chunk*contentWidth + col // index into the expanded rune slice
+			displayIdx := chunk*contentWidth + col // index into the line's cells
 
-			var byteOffset int
-			if displayIdx >= len(runes) {
-				byteOffset = len(buf.lines[r])
-			} else {
-				byteOffset = byteAt[displayIdx]
+			byteOffset := len(buf.lines[r])
+			if displayIdx < len(cells) {
+				byteOffset = cells[displayIdx].off
 			}
 
 			buf.ClearSelection()
+			buf.ResetGoalCol()
 			buf.SetCursor(r, byteOffset)
 			return
 		}
@@ -89,13 +84,11 @@ func (e *Editor) handleContentClick(sx, contentRow, contentWidth int) {
 func (e *Editor) scrollUp(n int) {
 	buf := e.currentBuffer()
 	buf.topLine = clamp(buf.topLine-n, 0, len(buf.lines)-1)
-	buf.cursor.Row = clamp(buf.cursor.Row-n, 0, len(buf.lines)-1)
-	buf.cursor.Col = clamp(buf.cursor.Col, 0, len(buf.lines[buf.cursor.Row]))
+	buf.moveVertical(buf.cursor.Row - n)
 }
 
 func (e *Editor) scrollDown(n int) {
 	buf := e.currentBuffer()
 	buf.topLine = clamp(buf.topLine+n, 0, len(buf.lines)-1)
-	buf.cursor.Row = clamp(buf.cursor.Row+n, 0, len(buf.lines)-1)
-	buf.cursor.Col = clamp(buf.cursor.Col, 0, len(buf.lines[buf.cursor.Row]))
+	buf.moveVertical(buf.cursor.Row + n)
 }

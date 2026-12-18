@@ -18,12 +18,17 @@ func FindAll(lines []string, term string, caseInsensitive, useRegex bool) ([]Mat
 	if term == "" {
 		return nil, nil
 	}
-	if useRegex {
-		prefix := ""
-		if caseInsensitive {
-			prefix = "(?i)"
+	if useRegex || caseInsensitive {
+		// Case-insensitive plain search also goes through regexp: lowering
+		// the text could change its length and shift every match.
+		pattern := term
+		if !useRegex {
+			pattern = regexp.QuoteMeta(term)
 		}
-		re, err := regexp.Compile(prefix + term)
+		if caseInsensitive {
+			pattern = "(?i)" + pattern
+		}
+		re, err := regexp.Compile(pattern)
 		if err != nil {
 			return nil, err
 		}
@@ -32,26 +37,16 @@ func FindAll(lines []string, term string, caseInsensitive, useRegex bool) ([]Mat
 
 	// Plain substring search.
 	var matches []Match
-	searchTerm := term
 	for row, line := range lines {
-		haystack := line
-		if caseInsensitive {
-			haystack = strings.ToLower(line)
-			searchTerm = strings.ToLower(term)
-		}
 		col := 0
-		for {
-			idx := strings.Index(haystack[col:], searchTerm)
+		for col <= len(line) {
+			idx := strings.Index(line[col:], term)
 			if idx < 0 {
 				break
 			}
-			start := Pos{row, col + idx}
-			end := Pos{row, col + idx + len(searchTerm)}
-			matches = append(matches, Match{Start: start, End: end})
-			col += idx + len(searchTerm)
-			if col >= len(haystack) {
-				break
-			}
+			start := col + idx
+			matches = append(matches, Match{Start: Pos{row, start}, End: Pos{row, start + len(term)}})
+			col = start + len(term)
 		}
 	}
 	return matches, nil

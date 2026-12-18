@@ -2,10 +2,14 @@ package editor
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
-// Pos is a (row, col) position in a buffer.
+// Pos is a (row, col) position in a buffer. Col is a byte offset into the
+// line and always sits on a UTF-8 character boundary.
 type Pos struct {
 	Row, Col int
 }
@@ -24,44 +28,69 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
-// snapshot is a saved state for undo/redo.
-type snapshot struct {
-	lines  []string
-	cursor Pos
+// edit is one primitive change: at start, oldText was replaced by newText.
+type edit struct {
+	start   Pos
+	oldText string
+	newText string
 }
+
+// editKind decides which consecutive edits share one undo step.
+type editKind int
+
+const (
+	kindOther   editKind = iota // never merged with its neighbours
+	kindType                    // typed characters
+	kindDelBack                 // Backspace
+	kindDelFwd                  // Delete
+)
+
+// undoGroup is one undo step: the edits it made and the cursor around them.
+type undoGroup struct {
+	edits         []edit
+	before, after Pos
+	kind          editKind
+}
+
+const maxUndoGroups = 10000
 
 // Buffer holds the editable state of a single open document.
 type Buffer struct {
 	filename    string
 	lines       []string
 	cursor      Pos
-	topLine     int    // first visible row (scroll offset)
+	topLine     int // first visible row (scroll offset)
 	modified    bool
 	encrypted   bool
 	readonly    bool
 	password    []byte // cached after first successful decrypt/encrypt; zeroed on close
 	pendingData []byte // raw .ednx bytes pending decryption
 
+	// goalCol is the character column that Up/Down try to keep; -1 when unset.
+	goalCol int
+
 	// Selection
 	selActive bool
 	selAnchor Pos
 
 	// Undo / Redo
-	undoStack  []snapshot
-	redoStack  []snapshot
-	savedLines []string // lines at last save, for clean-undo detection
+	undo       []*undoGroup
+	redo       []*undoGroup
+	open       *undoGroup // group the current operation records into
+	lastTyped  rune       // last rune typed, to end a typing group at a word
+	savedDepth int        // len(undo) at the last save; -1 when unreachable
 }
 
 // NewBuffer returns a Buffer with a single empty line.
 func NewBuffer() *Buffer {
-	return &Buffer{lines: []string{""}, savedLines: []string{""}}
+	return &Buffer{lines: []string{""}, goalCol: -1}
 }
 
 // --- Read-only accessors used by render.go ---
 
-func (b *Buffer) IsModified() bool  { return b.modified }
-func (b *Buffer) IsEncrypted() bool { return b.encrypted }
-func (b *Buffer) IsReadOnly() bool  { return b.readonly }
+func (b *Buffer) IsModified() bool   { return b.modified }
+func (b *Buffer) IsEncrypted() bool  { return b.encrypted }
+func (b *Buffer) IsReadOnly() bool   { return b.readonly }
 func (b *Buffer) SetReadOnly(v bool) { b.readonly = v }
 
 func (b *Buffer) DisplayName() string {
@@ -91,6 +120,11 @@ func (b *Buffer) Line(row int) string {
 	return b.lines[row]
 }
 
+// CursorCharCol returns the cursor's 0-based column counted in characters.
+func (b *Buffer) CursorCharCol() int {
+	return utf8.RuneCountInString(b.lines[b.cursor.Row][:b.cursor.Col])
+}
+
 // IsSelected reports whether (row, col) falls within the active selection.
 func (b *Buffer) IsSelected(row, col int) bool {
 	if !b.selActive {
@@ -104,76 +138,25 @@ func (b *Buffer) IsSelected(row, col int) bool {
 	return !posLess(p, start) && posLess(p, end)
 }
 
-// lineVisualWidth returns the visual width of line with tabs expanded to
-// tabWidth-space stops.
-func lineVisualWidth(line string, tabWidth int) int {
-	if tabWidth < 1 {
-		tabWidth = 4
-	}
-	w := 0
-	for _, r := range line {
-		if r == '\t' {
-			w += tabWidth
-		} else {
-			w++
-		}
-	}
-	return w
-}
-
-// visualRows returns the number of screen rows a line occupies when the
-// content area is contentWidth columns wide, with tabs expanded.
-func visualRows(visualWidth, contentWidth int) int {
-	if contentWidth <= 0 || visualWidth == 0 {
-		return 1
-	}
-	n := visualWidth / contentWidth
-	if visualWidth%contentWidth != 0 {
-		n++
-	}
-	return n
-}
-
-// cursorVisualCol returns the cursor's visual screen column within its line,
-// expanding tabs to tabWidth spaces.
+// cursorVisualCol returns the cursor's screen column within its line.
 func (b *Buffer) cursorVisualCol(tabWidth int) int {
-	if tabWidth < 1 {
-		tabWidth = 4
-	}
-	line := b.lines[b.cursor.Row]
-	vc := 0
-	for byteIdx, r := range line {
-		if byteIdx >= b.cursor.Col {
-			break
-		}
-		if r == '\t' {
-			vc += tabWidth
-		} else {
-			vc++
-		}
-	}
-	return vc
+	return lineWidth(b.lines[b.cursor.Row][:b.cursor.Col], tabWidth)
 }
 
-// absVisualRow returns the absolute visual row index of the cursor,
-// counting from the first line of the buffer.
-func (b *Buffer) absVisualRow(contentWidth, tabWidth int) int {
-	v := 0
-	for r := 0; r < b.cursor.Row; r++ {
-		v += visualRows(lineVisualWidth(b.lines[r], tabWidth), contentWidth)
-	}
-	v += b.cursorVisualCol(tabWidth) / contentWidth
-	return v
+// lineRows returns how many screen rows line r takes.
+func (b *Buffer) lineRows(r, contentWidth, tabWidth int) int {
+	return visualRows(lineWidth(b.lines[r], tabWidth), contentWidth)
 }
 
-// absVisualRowOfLine returns the absolute visual row index of the start
-// of buffer line r.
-func (b *Buffer) absVisualRowOfLine(r, contentWidth, tabWidth int) int {
-	v := 0
-	for i := 0; i < r && i < len(b.lines); i++ {
-		v += visualRows(lineVisualWidth(b.lines[i], tabWidth), contentWidth)
+// cursorRowFromTop returns the cursor's screen row counted from the first
+// row of topLine. It stops counting once it reaches limit, so its cost
+// depends on the screen height, not on the size of the file.
+func (b *Buffer) cursorRowFromTop(contentWidth, tabWidth, limit int) int {
+	rel := 0
+	for r := b.topLine; r < b.cursor.Row && rel < limit; r++ {
+		rel += b.lineRows(r, contentWidth, tabWidth)
 	}
-	return v
+	return rel + b.cursorVisualCol(tabWidth)/contentWidth
 }
 
 // UpdateScroll adjusts topLine so the cursor stays visible, accounting for
@@ -182,24 +165,26 @@ func (b *Buffer) UpdateScroll(height, contentWidth, tabWidth int) {
 	if contentWidth <= 0 {
 		contentWidth = 1
 	}
-	cursorVisual := b.absVisualRow(contentWidth, tabWidth)
-	topVisual := b.absVisualRowOfLine(b.topLine, contentWidth, tabWidth)
-
-	if cursorVisual < topVisual {
+	b.topLine = clamp(b.topLine, 0, len(b.lines)-1)
+	if b.cursor.Row < b.topLine {
 		b.topLine = b.cursor.Row
-	} else if cursorVisual >= topVisual+height {
-		target := cursorVisual - height + 1
-		v := 0
-		for r := 0; r < len(b.lines); r++ {
-			nextV := v + visualRows(lineVisualWidth(b.lines[r], tabWidth), contentWidth)
-			if nextV > target {
-				b.topLine = r
-				return
-			}
-			v = nextV
-		}
-		b.topLine = len(b.lines) - 1
+		return
 	}
+	if b.cursorRowFromTop(contentWidth, tabWidth, height) < height {
+		return
+	}
+	// Scroll so the cursor sits on the last row: walk up from its line.
+	used := b.cursorVisualCol(tabWidth)/contentWidth + 1
+	r := b.cursor.Row
+	for r > 0 {
+		h := b.lineRows(r-1, contentWidth, tabWidth)
+		if used+h > height {
+			break
+		}
+		used += h
+		r--
+	}
+	b.topLine = r
 }
 
 // Content returns the full buffer text.
@@ -212,38 +197,35 @@ func (b *Buffer) SetContent(s string) {
 	b.lines = strings.Split(s, "\n")
 	b.cursor = Pos{}
 	b.topLine = 0
+	b.goalCol = -1
 	b.modified = false
 	b.selActive = false
-	b.undoStack = nil
-	b.redoStack = nil
-	b.savedLines = make([]string, len(b.lines))
-	copy(b.savedLines, b.lines)
+	b.undo = nil
+	b.redo = nil
+	b.open = nil
+	b.savedDepth = 0
 }
 
-// MarkSaved records the current lines as the saved state, used for clean-undo detection.
+// MarkSaved records the current state as saved, for clean-undo detection.
 func (b *Buffer) MarkSaved() {
-	b.savedLines = make([]string, len(b.lines))
-	copy(b.savedLines, b.lines)
+	b.savedDepth = len(b.undo)
 	b.modified = false
 }
 
-// matchesSaved reports whether the current lines match the saved state.
-func (b *Buffer) matchesSaved() bool {
-	if len(b.lines) != len(b.savedLines) {
-		return false
-	}
-	for i := range b.lines {
-		if b.lines[i] != b.savedLines[i] {
-			return false
-		}
-	}
-	return true
-}
-
-// SetCursor moves the cursor, clamping to valid bounds.
+// SetCursor moves the cursor, clamping to valid bounds and snapping back to
+// the start of a character.
 func (b *Buffer) SetCursor(row, col int) {
 	b.cursor.Row = clamp(row, 0, len(b.lines)-1)
-	b.cursor.Col = clamp(col, 0, len(b.lines[b.cursor.Row]))
+	b.cursor.Col = snapCol(b.lines[b.cursor.Row], col)
+}
+
+// snapCol clamps col to line and moves it back onto a character boundary.
+func snapCol(line string, col int) int {
+	col = clamp(col, 0, len(line))
+	for col > 0 && col < len(line) && !utf8.RuneStart(line[col]) {
+		col--
+	}
+	return col
 }
 
 // SelectedText returns the currently selected text (empty if no selection).
@@ -255,16 +237,7 @@ func (b *Buffer) SelectedText() string {
 	if posLess(end, start) {
 		start, end = end, start
 	}
-	if start.Row == end.Row {
-		return b.lines[start.Row][start.Col:end.Col]
-	}
-	var parts []string
-	parts = append(parts, b.lines[start.Row][start.Col:])
-	for r := start.Row + 1; r < end.Row; r++ {
-		parts = append(parts, b.lines[r])
-	}
-	parts = append(parts, b.lines[end.Row][:end.Col])
-	return strings.Join(parts, "\n")
+	return b.textRange(start, end)
 }
 
 // zeroPassword overwrites the cached password bytes with zeros and clears the slice.
@@ -297,203 +270,322 @@ func (b *Buffer) FindMatches(term string, caseInsensitive, useRegex bool) ([]Mat
 	return FindAll(b.lines, term, caseInsensitive, useRegex)
 }
 
-// --- Undo / Redo ---
+// --- Primitive text changes ---
 
-const maxUndoStack = 100
-
-func (b *Buffer) checkpoint() {
-	cp := snapshot{lines: make([]string, len(b.lines)), cursor: b.cursor}
-	copy(cp.lines, b.lines)
-	b.undoStack = append(b.undoStack, cp)
-	if len(b.undoStack) > maxUndoStack {
-		// Drop the oldest entry to keep memory bounded.
-		b.undoStack = b.undoStack[1:]
+// textEnd returns the position just after text when it is inserted at start.
+func textEnd(start Pos, text string) Pos {
+	n := strings.Count(text, "\n")
+	if n == 0 {
+		return Pos{start.Row, start.Col + len(text)}
 	}
-	b.redoStack = nil
+	return Pos{start.Row + n, len(text) - strings.LastIndexByte(text, '\n') - 1}
 }
+
+// textRange returns the text between a and c (a must not be after c).
+func (b *Buffer) textRange(a, c Pos) string {
+	if a.Row == c.Row {
+		return b.lines[a.Row][a.Col:c.Col]
+	}
+	var sb strings.Builder
+	sb.WriteString(b.lines[a.Row][a.Col:])
+	for r := a.Row + 1; r < c.Row; r++ {
+		sb.WriteByte('\n')
+		sb.WriteString(b.lines[r])
+	}
+	sb.WriteByte('\n')
+	sb.WriteString(b.lines[c.Row][:c.Col])
+	return sb.String()
+}
+
+// rawReplace replaces the text in [a, c) with text, without recording undo.
+// It returns the position just after the inserted text.
+func (b *Buffer) rawReplace(a, c Pos, text string) Pos {
+	head := b.lines[a.Row][:a.Col]
+	tail := b.lines[c.Row][c.Col:]
+	if a.Row == c.Row && strings.IndexByte(text, '\n') < 0 {
+		b.lines[a.Row] = head + text + tail
+	} else {
+		parts := strings.Split(text, "\n")
+		parts[0] = head + parts[0]
+		parts[len(parts)-1] += tail
+		b.lines = slices.Replace(b.lines, a.Row, c.Row+1, parts...)
+	}
+	return textEnd(a, text)
+}
+
+// replace changes [a, c) to text and records it in the open undo group.
+// It returns the position just after the inserted text.
+func (b *Buffer) replace(a, c Pos, text string) Pos {
+	old := b.textRange(a, c)
+	end := b.rawReplace(a, c, text)
+	if old != text {
+		if b.open == nil {
+			b.begin(kindOther)
+			defer b.end()
+		}
+		b.open.edits = append(b.open.edits, edit{start: a, oldText: old, newText: text})
+	}
+	return end
+}
+
+// begin starts an undoable operation of the given kind. Typing, Backspace and
+// Delete join the previous step when they carry straight on from it.
+func (b *Buffer) begin(kind editKind) {
+	if n := len(b.undo); n > 0 && kind != kindOther && !b.selActive && len(b.redo) == 0 {
+		top := b.undo[n-1]
+		if top.kind == kind && top.after == b.cursor && n != b.savedDepth {
+			b.open = top
+			return
+		}
+	}
+	b.open = &undoGroup{before: b.cursor, kind: kind}
+}
+
+// end closes the operation started by begin.
+func (b *Buffer) end() {
+	g := b.open
+	b.open = nil
+	if g == nil || len(g.edits) == 0 {
+		return
+	}
+	g.after = b.cursor
+	if n := len(b.undo); n == 0 || b.undo[n-1] != g {
+		if b.savedDepth > len(b.undo) {
+			b.savedDepth = -1 // the saved state was in the redo stack
+		}
+		b.undo = append(b.undo, g)
+		if len(b.undo) > maxUndoGroups {
+			b.undo = b.undo[1:]
+			if b.savedDepth >= 0 {
+				b.savedDepth--
+			}
+		}
+	}
+	b.redo = nil
+	b.modified = len(b.undo) != b.savedDepth
+}
+
+// --- Undo / Redo ---
 
 // Undo reverts the last edit. Returns false if nothing to undo.
 func (b *Buffer) Undo() bool {
-	if len(b.undoStack) == 0 {
+	if len(b.undo) == 0 {
 		return false
 	}
-	cp := snapshot{lines: make([]string, len(b.lines)), cursor: b.cursor}
-	copy(cp.lines, b.lines)
-	b.redoStack = append(b.redoStack, cp)
-	s := b.undoStack[len(b.undoStack)-1]
-	b.undoStack = b.undoStack[:len(b.undoStack)-1]
-	b.lines = make([]string, len(s.lines))
-	copy(b.lines, s.lines)
-	b.cursor = s.cursor
-	b.modified = !b.matchesSaved()
-	b.selActive = false
+	g := b.undo[len(b.undo)-1]
+	b.undo = b.undo[:len(b.undo)-1]
+	for i := len(g.edits) - 1; i >= 0; i-- {
+		e := g.edits[i]
+		b.rawReplace(e.start, textEnd(e.start, e.newText), e.oldText)
+	}
+	b.redo = append(b.redo, g)
+	b.SetCursor(g.before.Row, g.before.Col)
+	b.afterHistoryMove()
 	return true
 }
 
 // Redo reapplies the last undone edit. Returns false if nothing to redo.
 func (b *Buffer) Redo() bool {
-	if len(b.redoStack) == 0 {
+	if len(b.redo) == 0 {
 		return false
 	}
-	cp := snapshot{lines: make([]string, len(b.lines)), cursor: b.cursor}
-	copy(cp.lines, b.lines)
-	b.undoStack = append(b.undoStack, cp)
-	s := b.redoStack[len(b.redoStack)-1]
-	b.redoStack = b.redoStack[:len(b.redoStack)-1]
-	b.lines = make([]string, len(s.lines))
-	copy(b.lines, s.lines)
-	b.cursor = s.cursor
-	b.modified = true
-	b.selActive = false
+	g := b.redo[len(b.redo)-1]
+	b.redo = b.redo[:len(b.redo)-1]
+	for _, e := range g.edits {
+		b.rawReplace(e.start, textEnd(e.start, e.oldText), e.newText)
+	}
+	b.undo = append(b.undo, g)
+	b.SetCursor(g.after.Row, g.after.Col)
+	b.afterHistoryMove()
 	return true
+}
+
+func (b *Buffer) afterHistoryMove() {
+	b.modified = len(b.undo) != b.savedDepth
+	b.selActive = false
+	b.goalCol = -1
 }
 
 // --- Editing operations ---
 
-// InsertChar inserts rune r at the cursor.
+// InsertChar inserts rune r at the cursor, replacing any selection.
 func (b *Buffer) InsertChar(r rune) {
+	kind := kindType
+	// A space after a word starts a new undo step, so undo goes word by word.
+	if unicode.IsSpace(r) && !unicode.IsSpace(b.lastTyped) {
+		kind = kindOther
+	}
+	b.begin(kind)
+	if kind == kindOther {
+		b.open.kind = kindType // later letters of the next word may join it
+	}
 	b.deleteSelection()
-	b.checkpoint()
-	row, col := b.cursor.Row, b.cursor.Col
-	line := b.lines[row]
-	b.lines[row] = line[:col] + string(r) + line[col:]
-	b.cursor.Col++
-	b.modified = true
+	b.cursor = b.replace(b.cursor, b.cursor, string(r))
+	b.lastTyped = r
+	b.end()
 }
 
-// InsertNewline splits the current line at the cursor, preserving indentation.
+// InsertNewline splits the current line at the cursor, keeping the
+// indentation that comes before the cursor.
 func (b *Buffer) InsertNewline() {
+	b.begin(kindOther)
 	b.deleteSelection()
-	b.checkpoint()
-	row, col := b.cursor.Row, b.cursor.Col
-	line := b.lines[row]
-
-	// Capture leading whitespace from the current line.
-	indent := ""
-	for _, ch := range line {
-		if ch == ' ' || ch == '\t' {
-			indent += string(ch)
-		} else {
-			break
-		}
-	}
-
-	before, after := line[:col], line[col:]
-	b.lines[row] = before
-	newLines := make([]string, len(b.lines)+1)
-	copy(newLines, b.lines[:row+1])
-	newLines[row+1] = indent + after
-	copy(newLines[row+2:], b.lines[row+1:])
-	b.lines = newLines
-	b.cursor.Row++
-	b.cursor.Col = len(indent)
-	b.modified = true
+	line := b.lines[b.cursor.Row]
+	before := line[:b.cursor.Col]
+	indent := before[:len(before)-len(strings.TrimLeft(before, " \t"))]
+	b.cursor = b.replace(b.cursor, b.cursor, "\n"+indent)
+	b.lastTyped = '\n'
+	b.end()
 }
 
 // Backspace deletes the character before the cursor (or the selection).
 func (b *Buffer) Backspace() {
+	b.begin(kindDelBack)
+	defer b.end()
 	if b.selActive {
 		b.deleteSelection()
 		return
 	}
-	b.checkpoint()
 	row, col := b.cursor.Row, b.cursor.Col
 	if col > 0 {
-		line := b.lines[row]
-		b.lines[row] = line[:col-1] + line[col:]
-		b.cursor.Col--
+		_, size := utf8.DecodeLastRuneInString(b.lines[row][:col])
+		start := Pos{row, col - size}
+		b.replace(start, b.cursor, "")
+		b.cursor = start
 	} else if row > 0 {
-		prev := b.lines[row-1]
-		b.cursor.Col = len(prev)
-		b.lines[row-1] = prev + b.lines[row]
-		b.lines = append(b.lines[:row], b.lines[row+1:]...)
-		b.cursor.Row--
+		start := Pos{row - 1, len(b.lines[row-1])}
+		b.replace(start, b.cursor, "")
+		b.cursor = start
 	}
-	b.modified = true
 }
 
 // Delete deletes the character at the cursor (or the selection).
 func (b *Buffer) Delete() {
+	b.begin(kindDelFwd)
+	defer b.end()
 	if b.selActive {
 		b.deleteSelection()
 		return
 	}
-	b.checkpoint()
 	row, col := b.cursor.Row, b.cursor.Col
 	line := b.lines[row]
 	if col < len(line) {
-		b.lines[row] = line[:col] + line[col+1:]
+		_, size := utf8.DecodeRuneInString(line[col:])
+		b.replace(b.cursor, Pos{row, col + size}, "")
 	} else if row < len(b.lines)-1 {
-		b.lines[row] = line + b.lines[row+1]
-		b.lines = append(b.lines[:row+1], b.lines[row+2:]...)
+		b.replace(b.cursor, Pos{row + 1, 0}, "")
 	}
-	b.modified = true
 }
 
+// DeleteSelection removes the selected text as one undo step.
+func (b *Buffer) DeleteSelection() {
+	b.begin(kindOther)
+	b.deleteSelection()
+	b.end()
+}
+
+// deleteSelection removes the selected text inside the open operation.
 func (b *Buffer) deleteSelection() {
 	if !b.selActive {
 		return
 	}
-	b.checkpoint()
 	start, end := b.selAnchor, b.cursor
 	if posLess(end, start) {
 		start, end = end, start
 	}
-	if start.Row == end.Row {
-		line := b.lines[start.Row]
-		b.lines[start.Row] = line[:start.Col] + line[end.Col:]
-	} else {
-		first := b.lines[start.Row][:start.Col]
-		last := b.lines[end.Row][end.Col:]
-		b.lines[start.Row] = first + last
-		b.lines = append(b.lines[:start.Row+1], b.lines[end.Row+1:]...)
-	}
-	b.cursor = start
 	b.selActive = false
-	b.modified = true
+	b.replace(start, end, "")
+	b.cursor = start
 }
 
-// InsertText inserts a multi-line string at the cursor (used for paste).
+// InsertText inserts text at the cursor as one undo step, exactly as given
+// (no auto-indent). Used for paste.
 func (b *Buffer) InsertText(s string) {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	s = strings.ReplaceAll(s, "\r", "\n")
+	b.begin(kindOther)
 	b.deleteSelection()
-	b.checkpoint()
-	parts := strings.Split(s, "\n")
-	row, col := b.cursor.Row, b.cursor.Col
-	line := b.lines[row]
-	if len(parts) == 1 {
-		b.lines[row] = line[:col] + s + line[col:]
-		b.cursor.Col += len(s)
-	} else {
-		tail := line[col:]
-		b.lines[row] = line[:col] + parts[0]
-		newLines := make([]string, len(b.lines)+len(parts)-1)
-		copy(newLines, b.lines[:row+1])
-		for i := 1; i < len(parts)-1; i++ {
-			newLines[row+i] = parts[i]
-		}
-		newLines[row+len(parts)-1] = parts[len(parts)-1] + tail
-		copy(newLines[row+len(parts):], b.lines[row+1:])
-		b.lines = newLines
-		b.cursor.Row += len(parts) - 1
-		b.cursor.Col = len(parts[len(parts)-1])
-	}
-	b.modified = true
+	b.cursor = b.replace(b.cursor, b.cursor, s)
+	b.lastTyped = 0
+	b.end()
 }
 
 // ReplaceMatch replaces the text at match m with replacement.
 func (b *Buffer) ReplaceMatch(m Match, replacement string) {
-	b.checkpoint()
-	line := b.lines[m.Start.Row]
-	b.lines[m.Start.Row] = line[:m.Start.Col] + replacement + line[m.End.Col:]
-	b.cursor = Pos{m.Start.Row, m.Start.Col + len(replacement)}
-	b.modified = true
+	b.begin(kindOther)
+	b.cursor = b.replace(m.Start, m.End, replacement)
+	b.end()
+}
+
+// ReplaceAll replaces every match as one undo step. repl gives the
+// replacement text for a match; matches must be in buffer order.
+func (b *Buffer) ReplaceAll(matches []Match, repl func(Match) string) {
+	b.begin(kindOther)
+	for i := len(matches) - 1; i >= 0; i-- {
+		b.replace(matches[i].Start, matches[i].End, repl(matches[i]))
+	}
+	if len(matches) > 0 {
+		b.cursor = matches[0].Start
+	}
+	b.end()
+}
+
+// DuplicateLine inserts a copy of the current line below and moves down.
+func (b *Buffer) DuplicateLine() {
+	b.begin(kindOther)
+	row := b.cursor.Row
+	line := b.lines[row]
+	b.replace(Pos{row, len(line)}, Pos{row, len(line)}, "\n"+line)
+	b.cursor.Row++
+	b.end()
+}
+
+// MoveLineUp swaps the current line with the one above.
+func (b *Buffer) MoveLineUp() {
+	row := b.cursor.Row
+	if row == 0 {
+		return
+	}
+	b.begin(kindOther)
+	above, cur := b.lines[row-1], b.lines[row]
+	b.replace(Pos{row - 1, 0}, Pos{row, len(cur)}, cur+"\n"+above)
+	b.cursor.Row--
+	b.end()
+}
+
+// MoveLineDown swaps the current line with the one below.
+func (b *Buffer) MoveLineDown() {
+	row := b.cursor.Row
+	if row >= len(b.lines)-1 {
+		return
+	}
+	b.begin(kindOther)
+	cur, below := b.lines[row], b.lines[row+1]
+	b.replace(Pos{row, 0}, Pos{row + 1, len(below)}, below+"\n"+cur)
+	b.cursor.Row++
+	b.end()
+}
+
+// DeleteToEndOfLine deletes from the cursor to the end of the line.
+// If the cursor is already at end of line, it joins with the next line.
+func (b *Buffer) DeleteToEndOfLine() {
+	b.begin(kindOther)
+	defer b.end()
+	row, col := b.cursor.Row, b.cursor.Col
+	line := b.lines[row]
+	if col < len(line) {
+		b.replace(b.cursor, Pos{row, len(line)}, "")
+	} else if row < len(b.lines)-1 {
+		b.replace(b.cursor, Pos{row + 1, 0}, "")
+	}
 }
 
 // --- Cursor movement ---
 
 func (b *Buffer) MoveLeft() {
 	if b.cursor.Col > 0 {
-		b.cursor.Col--
+		_, size := utf8.DecodeLastRuneInString(b.lines[b.cursor.Row][:b.cursor.Col])
+		b.cursor.Col -= size
 	} else if b.cursor.Row > 0 {
 		b.cursor.Row--
 		b.cursor.Col = len(b.lines[b.cursor.Row])
@@ -503,174 +595,127 @@ func (b *Buffer) MoveLeft() {
 func (b *Buffer) MoveRight() {
 	line := b.lines[b.cursor.Row]
 	if b.cursor.Col < len(line) {
-		b.cursor.Col++
+		_, size := utf8.DecodeRuneInString(line[b.cursor.Col:])
+		b.cursor.Col += size
 	} else if b.cursor.Row < len(b.lines)-1 {
 		b.cursor.Row++
 		b.cursor.Col = 0
 	}
 }
 
+// moveVertical moves the cursor to row, keeping the character column it had
+// when the run of vertical moves started.
+func (b *Buffer) moveVertical(row int) {
+	if b.goalCol < 0 {
+		b.goalCol = b.CursorCharCol()
+	}
+	b.cursor.Row = clamp(row, 0, len(b.lines)-1)
+	b.cursor.Col = byteOfCharCol(b.lines[b.cursor.Row], b.goalCol)
+}
+
+// byteOfCharCol returns the byte offset of character column n in line,
+// or the line's length when it is shorter.
+func byteOfCharCol(line string, n int) int {
+	for i := range line {
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	return len(line)
+}
+
+// ResetGoalCol forgets the column kept by vertical moves.
+func (b *Buffer) ResetGoalCol() { b.goalCol = -1 }
+
 func (b *Buffer) MoveUp() {
 	if b.cursor.Row > 0 {
-		b.cursor.Row--
-		b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
+		b.moveVertical(b.cursor.Row - 1)
 	}
 }
 
 func (b *Buffer) MoveDown() {
 	if b.cursor.Row < len(b.lines)-1 {
-		b.cursor.Row++
-		b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
+		b.moveVertical(b.cursor.Row + 1)
 	}
 }
 
 func (b *Buffer) MoveHome() { b.cursor.Col = 0 }
 func (b *Buffer) MoveEnd()  { b.cursor.Col = len(b.lines[b.cursor.Row]) }
 
-func isWordChar(ch byte) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
-		(ch >= '0' && ch <= '9') || ch == '_'
+// charClass groups characters for word movement: 0 space, 1 word, 2 other.
+func charClass(r rune) int {
+	switch {
+	case r == ' ' || r == '\t':
+		return 0
+	case r == '_' || unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.Is(unicode.Mn, r):
+		return 1
+	default:
+		return 2
+	}
 }
 
 // MoveWordRight jumps to the start of the next word.
 func (b *Buffer) MoveWordRight() {
-	row, col := b.cursor.Row, b.cursor.Col
-	line := b.lines[row]
-
+	line := b.lines[b.cursor.Row]
+	col := b.cursor.Col
 	if col >= len(line) {
-		if row < len(b.lines)-1 {
+		if b.cursor.Row < len(b.lines)-1 {
 			b.cursor.Row++
 			b.cursor.Col = 0
 		}
 		return
 	}
-
-	// Skip current character group (word, punctuation, or whitespace).
-	if line[col] == ' ' || line[col] == '\t' {
-		for col < len(line) && (line[col] == ' ' || line[col] == '\t') {
-			col++
-		}
-	} else if isWordChar(line[col]) {
-		for col < len(line) && isWordChar(line[col]) {
-			col++
-		}
-		for col < len(line) && (line[col] == ' ' || line[col] == '\t') {
-			col++
-		}
-	} else {
-		for col < len(line) && !isWordChar(line[col]) && line[col] != ' ' && line[col] != '\t' {
-			col++
-		}
-		for col < len(line) && (line[col] == ' ' || line[col] == '\t') {
-			col++
+	skip := func(class int) {
+		for col < len(line) {
+			r, size := utf8.DecodeRuneInString(line[col:])
+			if charClass(r) != class {
+				return
+			}
+			col += size
 		}
 	}
-
+	r, _ := utf8.DecodeRuneInString(line[col:])
+	if c := charClass(r); c != 0 {
+		skip(c)
+	}
+	skip(0)
 	b.cursor.Col = col
 }
 
 // MoveWordLeft jumps to the start of the previous word.
 func (b *Buffer) MoveWordLeft() {
-	row, col := b.cursor.Row, b.cursor.Col
-
+	col := b.cursor.Col
 	if col == 0 {
-		if row > 0 {
+		if b.cursor.Row > 0 {
 			b.cursor.Row--
 			b.cursor.Col = len(b.lines[b.cursor.Row])
 		}
 		return
 	}
-
-	line := b.lines[row]
-	col-- // step back one
-
-	// Skip whitespace going left.
-	for col > 0 && (line[col] == ' ' || line[col] == '\t') {
-		col--
-	}
-
-	if col == 0 {
-		b.cursor.Col = 0
-		return
-	}
-
-	// Skip the word or punctuation group going left.
-	if isWordChar(line[col]) {
-		for col > 0 && isWordChar(line[col-1]) {
-			col--
-		}
-	} else {
-		for col > 0 && !isWordChar(line[col-1]) && line[col-1] != ' ' && line[col-1] != '\t' {
-			col--
+	line := b.lines[b.cursor.Row]
+	skip := func(class int) {
+		for col > 0 {
+			r, size := utf8.DecodeLastRuneInString(line[:col])
+			if charClass(r) != class {
+				return
+			}
+			col -= size
 		}
 	}
-
+	skip(0)
+	if col > 0 {
+		r, _ := utf8.DecodeLastRuneInString(line[:col])
+		skip(charClass(r))
+	}
 	b.cursor.Col = col
 }
 
-// DuplicateLine inserts a copy of the current line below and moves down.
-func (b *Buffer) DuplicateLine() {
-	b.checkpoint()
-	row := b.cursor.Row
-	line := b.lines[row]
-	newLines := make([]string, len(b.lines)+1)
-	copy(newLines, b.lines[:row+1])
-	newLines[row+1] = line
-	copy(newLines[row+2:], b.lines[row+1:])
-	b.lines = newLines
-	b.cursor.Row++
-	b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
-	b.modified = true
-}
-
-// MoveLineUp swaps the current line with the one above.
-func (b *Buffer) MoveLineUp() {
-	row := b.cursor.Row
-	if row == 0 {
-		return
-	}
-	b.checkpoint()
-	b.lines[row], b.lines[row-1] = b.lines[row-1], b.lines[row]
-	b.cursor.Row--
-	b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
-	b.modified = true
-}
-
-// MoveLineDown swaps the current line with the one below.
-func (b *Buffer) MoveLineDown() {
-	row := b.cursor.Row
-	if row >= len(b.lines)-1 {
-		return
-	}
-	b.checkpoint()
-	b.lines[row], b.lines[row+1] = b.lines[row+1], b.lines[row]
-	b.cursor.Row++
-	b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
-	b.modified = true
-}
-
-// DeleteToEndOfLine deletes from the cursor to the end of the line.
-// If the cursor is already at end of line, it joins with the next line.
-func (b *Buffer) DeleteToEndOfLine() {
-	b.checkpoint()
-	row, col := b.cursor.Row, b.cursor.Col
-	line := b.lines[row]
-	if col < len(line) {
-		b.lines[row] = line[:col]
-	} else if row < len(b.lines)-1 {
-		b.lines[row] = line + b.lines[row+1]
-		b.lines = append(b.lines[:row+1], b.lines[row+2:]...)
-	}
-	b.modified = true
-}
-
 func (b *Buffer) PageUp(height int) {
-	b.cursor.Row = clamp(b.cursor.Row-height, 0, len(b.lines)-1)
-	b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
+	b.moveVertical(b.cursor.Row - height)
 	b.topLine = clamp(b.topLine-height, 0, len(b.lines)-1)
 }
 
 func (b *Buffer) PageDown(height int) {
-	b.cursor.Row = clamp(b.cursor.Row+height, 0, len(b.lines)-1)
-	b.cursor.Col = clamp(b.cursor.Col, 0, len(b.lines[b.cursor.Row]))
+	b.moveVertical(b.cursor.Row + height)
 }

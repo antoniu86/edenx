@@ -2,12 +2,18 @@ package editor
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gdamore/tcell/v2"
 )
 
-const lineNumWidth = 5 // "  42 " — 4 digits + space
+// gutterWidth returns the width of the line-number column: at least four
+// digits, more for long files, plus a space.
+func (e *Editor) gutterWidth() int {
+	return max(4, len(strconv.Itoa(e.currentBuffer().LineCount()))) + 1
+}
 
 // draw renders the entire editor to the screen.
 func (e *Editor) draw() {
@@ -37,11 +43,10 @@ func (e *Editor) draw() {
 	// Position the hardware cursor in normal editing mode.
 	if e.mode == ModeEdit {
 		buf := e.currentBuffer()
+		lineNumWidth := e.gutterWidth()
 		tw := e.cfg.TabWidthOrDefault()
 		contentWidth := w - lineNumWidth
-		topVisual := buf.absVisualRowOfLine(buf.topLine, contentWidth, tw)
-		cursorVisual := buf.absVisualRow(contentWidth, tw)
-		screenRow := contentTop + cursorVisual - topVisual
+		screenRow := contentTop + buf.cursorRowFromTop(contentWidth, tw, contentHeight)
 		screenCol := lineNumWidth + (buf.cursorVisualCol(tw) % contentWidth)
 		e.screen.ShowCursor(screenCol, screenRow)
 	} else {
@@ -54,62 +59,31 @@ func (e *Editor) draw() {
 // drawTabBar draws the tab bar at row 0.
 func (e *Editor) drawTabBar(w int) {
 	t := e.theme
+	sepSt := tcell.StyleDefault.Background(t.TabBg).Foreground(t.TabFg)
 	x := 0
 	for i, buf := range e.buffers {
 		// Separator before every tab except the first, always at a fixed position.
 		if i > 0 && x < w {
-			e.screen.SetContent(x, 0, '│', nil, tcell.StyleDefault.Background(t.TabBg).Foreground(t.TabFg))
+			e.screen.SetContent(x, 0, '│', nil, sepSt)
 			x++
 		}
-		label := " " + buf.TabLabel() + " "
 		bg, fg := t.TabBg, t.TabFg
 		if i == e.activeIdx {
 			bg, fg = t.ActiveTabBg, t.ActiveTabFg
 		}
-		st := tcell.StyleDefault.Background(bg).Foreground(fg)
-		for _, ch := range label {
-			if x >= w {
-				break
-			}
-			e.screen.SetContent(x, 0, ch, nil, st)
-			x++
-		}
+		x = drawText(e.screen, x, 0, w, " "+buf.TabLabel()+" ", tcell.StyleDefault.Background(bg).Foreground(fg))
 	}
 	// Fill the rest of the tab bar.
-	st := tcell.StyleDefault.Background(t.TabBg).Foreground(t.TabFg)
 	for ; x < w; x++ {
-		e.screen.SetContent(x, 0, ' ', nil, st)
+		e.screen.SetContent(x, 0, ' ', nil, sepSt)
 	}
-}
-
-// expandTabs returns a display rune slice with tabs replaced by spaces, and a
-// parallel byte-offset slice mapping each display position back to the
-// original line byte offset (used for selection / search / syntax lookups).
-func expandTabs(line string, tabWidth int) ([]rune, []int) {
-	if tabWidth < 1 {
-		tabWidth = 4
-	}
-	runes := make([]rune, 0, len(line))
-	byteAt := make([]int, 0, len(line)+1)
-	for byteIdx, r := range line {
-		if r == '\t' {
-			for i := 0; i < tabWidth; i++ {
-				runes = append(runes, ' ')
-				byteAt = append(byteAt, byteIdx)
-			}
-		} else {
-			runes = append(runes, r)
-			byteAt = append(byteAt, byteIdx)
-		}
-	}
-	byteAt = append(byteAt, len(line)) // sentinel
-	return runes, byteAt
 }
 
 // drawContent draws the editor content area with soft word wrap.
 func (e *Editor) drawContent(top, height, w int) {
 	buf := e.currentBuffer()
 	tw := e.cfg.TabWidthOrDefault()
+	lineNumWidth := e.gutterWidth()
 	contentWidth := w - lineNumWidth
 	buf.UpdateScroll(height, contentWidth, tw)
 	t := e.theme
@@ -145,8 +119,8 @@ func (e *Editor) drawContent(top, height, w int) {
 
 		line := buf.Line(bufRow)
 
-		// Expand tabs for display; byteAt maps each display column → byte offset.
-		runes, byteAt := expandTabs(line, tw)
+		// Lay the line out in screen columns; each cell knows its byte offset.
+		cells := layoutLine(line, tw)
 
 		// Tokenize once per logical line (shared across wrapped chunks).
 		var synToks []SynToken
@@ -154,17 +128,15 @@ func (e *Editor) drawContent(top, height, w int) {
 			synToks = tokenizeLine(line, synDef)
 		}
 
-		vrows := visualRows(len(runes), contentWidth)
+		vrows := visualRows(len(cells), contentWidth)
 
 		for chunk := 0; chunk < vrows && screenRow < height; chunk++ {
 			y = top + screenRow
 
 			// Line number: show on first chunk only, blank on continuations.
-			var lineNumStr string
+			lineNumStr := strings.Repeat(" ", lineNumWidth)
 			if chunk == 0 {
-				lineNumStr = fmt.Sprintf("%4d ", bufRow+1)
-			} else {
-				lineNumStr = "     "
+				lineNumStr = fmt.Sprintf("%*d ", lineNumWidth-1, bufRow+1)
 			}
 			for i, ch := range lineNumStr {
 				if i >= lineNumWidth {
@@ -173,54 +145,56 @@ func (e *Editor) drawContent(top, height, w int) {
 				e.screen.SetContent(i, y, ch, nil, lineNumSt)
 			}
 
-			// Content chunk: rune indices [startRune, startRune+contentWidth).
-			startRune := chunk * contentWidth
+			// Content chunk: cell indices [startCell, startCell+contentWidth).
+			startCell := chunk * contentWidth
 			for col := 0; col < contentWidth; col++ {
-				ri := startRune + col // rune index
+				ci := startCell + col
 				x := lineNumWidth + col
 
-				var ch rune = ' '
-				if ri < len(runes) {
-					ch = runes[ri]
+				if ci >= len(cells) {
+					e.screen.SetContent(x, y, ' ', nil, bgSt)
+					continue
 				}
-
+				c := cells[ci]
+				if c.r == 0 {
+					continue // second column of a wide character
+				}
+				bo := c.off
 				st := bgSt
 
-				if ri < len(runes) {
-					bo := byteAt[ri] // byte offset for this rune
+				// Base style: syntax highlight; control characters are dimmed.
+				if c.ctrl {
+					st = tcell.StyleDefault.Background(t.EditorBg).Foreground(t.LineNumFg)
+				} else if synToks != nil && bo < len(synToks) && synToks[bo] != SynPlain {
+					st = tcell.StyleDefault.Background(t.EditorBg).Foreground(t.synColor(synToks[bo]))
+				}
 
-					// Base style: syntax highlight.
-					if synToks != nil && bo < len(synToks) && synToks[bo] != SynPlain {
-						st = tcell.StyleDefault.Background(t.EditorBg).Foreground(t.synColor(synToks[bo]))
-					}
+				// Bracket match overrides syntax.
+				if hasBracket && ((bufRow == bracketA.Row && bo == bracketA.Col) ||
+					(bufRow == bracketB.Row && bo == bracketB.Col)) {
+					st = tcell.StyleDefault.Background(t.BracketBg).Foreground(t.BracketFg)
+				}
 
-					// Bracket match overrides syntax.
-					if hasBracket && ((bufRow == bracketA.Row && bo == bracketA.Col) ||
-						(bufRow == bracketB.Row && bo == bracketB.Col)) {
-						st = tcell.StyleDefault.Background(t.BracketBg).Foreground(t.BracketFg)
-					}
+				// Selection overrides syntax.
+				if buf.IsSelected(bufRow, bo) {
+					st = tcell.StyleDefault.Background(t.SelectBg).Foreground(t.SelectFg)
+				}
 
-					// Selection overrides syntax.
-					if buf.IsSelected(bufRow, bo) {
-						st = tcell.StyleDefault.Background(t.SelectBg).Foreground(t.SelectFg)
-					}
-
-					// Search match overrides everything.
-					if e.mode == ModeSearch || e.mode == ModeReplace {
-						for mi, m := range e.matches {
-							if MatchContains(m, bufRow, bo) {
-								if mi == e.matchIdx {
-									st = tcell.StyleDefault.Background(t.CurMatchBg).Foreground(t.CurMatchFg)
-								} else {
-									st = tcell.StyleDefault.Background(t.SearchBg).Foreground(t.SearchFg)
-								}
-								break
+				// Search match overrides everything.
+				if e.mode == ModeSearch || e.mode == ModeReplace {
+					for mi, m := range e.matches {
+						if MatchContains(m, bufRow, bo) {
+							if mi == e.matchIdx {
+								st = tcell.StyleDefault.Background(t.CurMatchBg).Foreground(t.CurMatchFg)
+							} else {
+								st = tcell.StyleDefault.Background(t.SearchBg).Foreground(t.SearchFg)
 							}
+							break
 						}
 					}
 				}
 
-				e.screen.SetContent(x, y, ch, nil, st)
+				e.screen.SetContent(x, y, c.r, c.comb, st)
 			}
 
 			screenRow++
@@ -285,7 +259,7 @@ func (e *Editor) drawStatusBar(y, w int) {
 		text = fmt.Sprintf(" %s: %s_", e.promptLabel, e.promptInput)
 
 	case ModePasswordPrompt:
-		stars := strings.Repeat("*", len(e.promptInput))
+		stars := strings.Repeat("*", utf8.RuneCountInString(e.promptInput))
 		label := e.promptLabel
 		if e.promptConfirming {
 			label = "Confirm password"
@@ -313,13 +287,13 @@ func (e *Editor) drawStatusBar(y, w int) {
 		} else if buf.IsModified() {
 			modFlag = " [+]"
 		}
-		pos := fmt.Sprintf("%d:%d", buf.cursor.Row+1, buf.cursor.Col+1)
+		pos := fmt.Sprintf("%d:%d", buf.cursor.Row+1, buf.CursorCharCol()+1)
 		if e.statusMsg != "" {
 			text = " " + e.statusMsg
 		} else {
 			left := fmt.Sprintf(" %s%s  %s  [%s]", name, modFlag, pos, e.theme.Name)
 			right := "Ctrl+S=save  Ctrl+E=encrypt  Ctrl+Q=close  F1=help "
-			pad := w - len(left) - len(right)
+			pad := w - textWidth(left) - textWidth(right)
 			if pad < 1 {
 				pad = 1
 			}
@@ -327,13 +301,9 @@ func (e *Editor) drawStatusBar(y, w int) {
 		}
 	}
 
-	runes := []rune(text)
-	for x := 0; x < w; x++ {
-		var ch rune = ' '
-		if x < len(runes) {
-			ch = runes[x]
-		}
-		e.screen.SetContent(x, y, ch, nil, st)
+	x := drawText(e.screen, 0, y, w, text, st)
+	for ; x < w; x++ {
+		e.screen.SetContent(x, y, ' ', nil, st)
 	}
 }
 
@@ -416,14 +386,7 @@ func drawHLine(s tcell.Screen, x, y, w int, st tcell.Style, fill, left, right ru
 
 func drawRow(s tcell.Screen, x, y, w int, text string, st tcell.Style) {
 	s.SetContent(x, y, '│', nil, st)
-	cx := x + 1
-	for _, ch := range text {
-		if cx >= x+w-1 {
-			break
-		}
-		s.SetContent(cx, y, ch, nil, st)
-		cx++
-	}
+	cx := drawText(s, x+1, y, x+w-1, text, st)
 	for ; cx < x+w-1; cx++ {
 		s.SetContent(cx, y, ' ', nil, st)
 	}
@@ -432,7 +395,7 @@ func drawRow(s tcell.Screen, x, y, w int, text string, st tcell.Style) {
 
 // helpLines is the static content shown in the help overlay.
 var helpLines = []string{
-	"  EdenX v0.6.0 — Keyboard Shortcuts",
+	"  EdenX — Keyboard Shortcuts",
 	"  Author: Temian Antoniu Mihai <antoniu@temian.ro>",
 	"  Website: https://edenx.dev",
 	"",
@@ -537,7 +500,9 @@ func (e *Editor) drawHelp(top, height, w int) {
 	for row := 0; row < innerH; row++ {
 		lineIdx := e.helpScroll + row
 		line := ""
-		if lineIdx < len(helpLines) {
+		if lineIdx == 0 {
+			line = fmt.Sprintf("  EdenX %s — Keyboard Shortcuts", Version)
+		} else if lineIdx < len(helpLines) {
 			line = helpLines[lineIdx]
 		}
 		drawRow(e.screen, boxX, y, boxW, line, textSt)

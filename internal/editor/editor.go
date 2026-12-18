@@ -1,9 +1,10 @@
 package editor
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -13,19 +14,22 @@ import (
 	"github.com/gdamore/tcell/v2"
 )
 
+// Version is shown in the help overlay; main sets it from the build.
+var Version = "dev"
+
 // Mode is the current editor input state.
 type Mode int
 
 const (
-	ModeEdit            Mode = iota
-	ModeSearch               // Ctrl+F: typing search term
-	ModeReplace              // Ctrl+R: search and replace
-	ModeNavigator            // file navigator overlay
-	ModeFilenamePrompt       // save-as filename prompt
-	ModePasswordPrompt       // encrypt/decrypt password prompt
-	ModeConfirmUnsaved       // unsaved changes warning
-	ModeHelp                 // F1: keyboard shortcut reference
-	ModeJumpToLine           // Ctrl+J: jump to line number
+	ModeEdit           Mode = iota
+	ModeSearch              // Ctrl+F: typing search term
+	ModeReplace             // Ctrl+R: search and replace
+	ModeNavigator           // file navigator overlay
+	ModeFilenamePrompt      // save-as filename prompt
+	ModePasswordPrompt      // encrypt/decrypt password prompt
+	ModeConfirmUnsaved      // unsaved changes warning
+	ModeHelp                // F1: keyboard shortcut reference
+	ModeJumpToLine          // Ctrl+J: jump to line number
 )
 
 // Editor is the top-level application struct.
@@ -63,9 +67,9 @@ type Editor struct {
 	promptFirstPass  []byte  // holds first password entry during confirmation step
 
 	// Confirm state
-	confirmMsg      string
-	confirmTabIdx   int
-	confirmQuit     bool
+	confirmMsg        string
+	confirmTabIdx     int
+	confirmQuit       bool
 	confirmCallback   func() // called when user presses 'y'
 	confirmNoCallback func() // called when user presses 'n'
 
@@ -75,6 +79,10 @@ type Editor struct {
 	// Clipboard
 	clipboard string
 
+	// Bracketed paste: keys arriving between paste start and end are text.
+	pasting  bool
+	pasteBuf strings.Builder
+
 	// Status bar message
 	statusMsg   string
 	statusError bool
@@ -82,16 +90,22 @@ type Editor struct {
 	quit bool
 }
 
-// New creates and initialises the Editor.
+// New creates and initialises the Editor on the terminal.
 func New(cfg *config.Config) (*Editor, error) {
 	screen, err := tcell.NewScreen()
 	if err != nil {
 		return nil, err
 	}
+	return newWithScreen(cfg, screen)
+}
+
+// newWithScreen creates the Editor on the given screen (tests use a simulated one).
+func newWithScreen(cfg *config.Config, screen tcell.Screen) (*Editor, error) {
 	if err := screen.Init(); err != nil {
 		return nil, err
 	}
 	screen.EnableMouse()
+	screen.EnablePaste()
 	e := &Editor{
 		screen:    screen,
 		cfg:       cfg,
@@ -124,6 +138,8 @@ func (e *Editor) Run() error {
 			e.handleKey(ev)
 		case *tcell.EventMouse:
 			e.handleMouse(ev)
+		case *tcell.EventPaste:
+			e.handlePaste(ev)
 		}
 	}
 	return nil
@@ -139,9 +155,11 @@ func (e *Editor) NewEmptyBuffer() {
 }
 
 // OpenFile opens a path into a buffer (reuses pristine current buf or creates new tab).
+// A path that doesn't exist yet opens an empty buffer that saves to it.
 func (e *Editor) OpenFile(path string) error {
 	data, err := os.ReadFile(path)
-	if err != nil {
+	isNew := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !isNew {
 		return fmt.Errorf("cannot open %s: %w", path, err)
 	}
 
@@ -153,6 +171,14 @@ func (e *Editor) OpenFile(path string) error {
 		buf = NewBuffer()
 		e.buffers = append(e.buffers, buf)
 		e.activeIdx = len(e.buffers) - 1
+	}
+
+	if isNew {
+		buf.SetContent("")
+		buf.filename = path
+		buf.encrypted = strings.HasSuffix(path, ".ednx")
+		e.setStatus("New file: " + filepath.Base(path))
+		return nil
 	}
 
 	if crypto.IsEncrypted(data) {
@@ -276,7 +302,7 @@ func (e *Editor) saveCurrentBufferEncrypted() {
 }
 
 func (e *Editor) writePlain(buf *Buffer) {
-	if err := os.WriteFile(buf.filename, []byte(buf.Content()), 0644); err != nil {
+	if err := writeFileAtomic(buf.filename, []byte(buf.Content()), 0644, 0777); err != nil {
 		e.setError("Save failed: " + err.Error())
 		return
 	}
@@ -290,42 +316,13 @@ func (e *Editor) writeEncrypted(buf *Buffer, password string) {
 		e.setError("Encryption failed: " + err.Error())
 		return
 	}
-	if err := os.WriteFile(buf.filename, enc, 0644); err != nil {
+	if err := writeFileAtomic(buf.filename, enc, 0600, 0600); err != nil { // never readable by others
 		e.setError("Save failed: " + err.Error())
 		return
 	}
 	buf.MarkSaved()
 	buf.encrypted = true
 	e.setStatus("Saved encrypted: " + filepath.Base(buf.filename))
-}
-
-// --- Clipboard ---
-
-func (e *Editor) copy(text string) {
-	e.clipboard = text
-	for _, cmd := range [][]string{
-		{"xclip", "-selection", "clipboard"},
-		{"xsel", "--clipboard", "--input"},
-	} {
-		c := exec.Command(cmd[0], cmd[1:]...)
-		c.Stdin = strings.NewReader(text)
-		if err := c.Run(); err == nil {
-			return
-		}
-	}
-}
-
-func (e *Editor) paste() string {
-	for _, cmd := range [][]string{
-		{"xclip", "-selection", "clipboard", "-o"},
-		{"xsel", "--clipboard", "--output"},
-	} {
-		out, err := exec.Command(cmd[0], cmd[1:]...).Output()
-		if err == nil && len(out) > 0 {
-			return string(out)
-		}
-	}
-	return e.clipboard
 }
 
 // --- Read-only ---

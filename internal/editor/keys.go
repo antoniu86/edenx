@@ -11,6 +11,17 @@ import (
 )
 
 func (e *Editor) handleKey(ev *tcell.EventKey) {
+	if e.pasting {
+		switch ev.Key() {
+		case tcell.KeyRune:
+			e.pasteBuf.WriteRune(ev.Rune())
+		case tcell.KeyEnter, tcell.KeyCtrlJ:
+			e.pasteBuf.WriteByte('\n')
+		case tcell.KeyTab:
+			e.pasteBuf.WriteByte('\t')
+		}
+		return
+	}
 	e.statusMsg = "" // clear transient status on any keypress
 	switch e.mode {
 	case ModeEdit:
@@ -57,6 +68,13 @@ func (e *Editor) handleEditKey(ev *tcell.EventKey) {
 		}
 	}
 
+	// Up/Down keep the column they started from; anything else forgets it.
+	switch ev.Key() {
+	case tcell.KeyUp, tcell.KeyDown, tcell.KeyPgUp, tcell.KeyPgDn:
+	default:
+		buf.ResetGoalCol()
+	}
+
 	// moveFn handles shift-selection: anchor on first shift+move, clear on plain move.
 	moveFn := func(move func()) {
 		if shift {
@@ -71,7 +89,7 @@ func (e *Editor) handleEditKey(ev *tcell.EventKey) {
 	}
 
 	switch ev.Key() {
-		case tcell.KeyCtrlE:
+	case tcell.KeyCtrlE:
 		e.saveCurrentBufferEncrypted()
 
 	case tcell.KeyRune:
@@ -175,7 +193,7 @@ func (e *Editor) handleEditKey(ev *tcell.EventKey) {
 	case tcell.KeyCtrlX:
 		if text := buf.SelectedText(); text != "" {
 			e.copy(text)
-			buf.deleteSelection()
+			buf.DeleteSelection()
 			e.setStatus("Cut")
 		}
 
@@ -237,9 +255,7 @@ func (e *Editor) handleJumpToLineKey(ev *tcell.EventKey) {
 		e.promptInput = ""
 		e.mode = ModeEdit
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if len(e.promptInput) > 0 {
-			e.promptInput = e.promptInput[:len(e.promptInput)-1]
-		}
+		e.promptInput = dropLastRune(e.promptInput)
 	case tcell.KeyEnter:
 		line := 0
 		for _, ch := range e.promptInput {
@@ -310,7 +326,7 @@ func (e *Editor) handleSearchKey(ev *tcell.EventKey) {
 		e.nextMatch()
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if len(e.searchTerm) > 0 {
-			e.searchTerm = e.searchTerm[:len(e.searchTerm)-1]
+			e.searchTerm = dropLastRune(e.searchTerm)
 			e.updateSearchMatches()
 		}
 	case tcell.KeyCtrlI: // toggle case sensitivity
@@ -349,13 +365,11 @@ func (e *Editor) handleReplaceKey(ev *tcell.EventKey) {
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		if e.searchField == 0 {
 			if len(e.searchTerm) > 0 {
-				e.searchTerm = e.searchTerm[:len(e.searchTerm)-1]
+				e.searchTerm = dropLastRune(e.searchTerm)
 				e.updateSearchMatches()
 			}
 		} else {
-			if len(e.replaceTerm) > 0 {
-				e.replaceTerm = e.replaceTerm[:len(e.replaceTerm)-1]
-			}
+			e.replaceTerm = dropLastRune(e.replaceTerm)
 		}
 
 	case tcell.KeyRune:
@@ -395,13 +409,10 @@ func (e *Editor) replaceCurrentMatch() {
 
 func (e *Editor) replaceAllMatches() {
 	buf := e.currentBuffer()
-	// Collect fresh matches then replace back-to-front to preserve offsets.
+	// Collect fresh matches; ReplaceAll works back-to-front to keep offsets
+	// valid and makes the whole replacement one undo step.
 	matches, _ := FindAll(buf.lines, e.searchTerm, e.caseInsensitive, e.regexMode)
-	for i := len(matches) - 1; i >= 0; i-- {
-		m := matches[i]
-		repl := e.expandReplacement(m)
-		buf.ReplaceMatch(m, repl)
-	}
+	buf.ReplaceAll(matches, e.expandReplacement)
 	count := len(matches)
 	e.updateSearchMatches()
 	e.mode = ModeEdit
@@ -454,9 +465,7 @@ func (e *Editor) handleFilenamePromptKey(ev *tcell.EventKey) {
 	case tcell.KeyEscape:
 		e.mode = ModeEdit
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if len(e.promptInput) > 0 {
-			e.promptInput = e.promptInput[:len(e.promptInput)-1]
-		}
+		e.promptInput = dropLastRune(e.promptInput)
 	case tcell.KeyEnter:
 		name := strings.TrimSpace(e.promptInput)
 		if name == "" {
@@ -510,9 +519,7 @@ func (e *Editor) handlePasswordPromptKey(ev *tcell.EventKey) {
 		e.cancelPasswordPrompt()
 
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
-		if len(e.promptInput) > 0 {
-			e.promptInput = e.promptInput[:len(e.promptInput)-1]
-		}
+		e.promptInput = dropLastRune(e.promptInput)
 
 	case tcell.KeyEnter:
 		if e.saveAsEncrypt && !e.promptConfirming {
@@ -624,5 +631,60 @@ func (e *Editor) handleConfirmKey(ev *tcell.EventKey) {
 		e.confirmCallback = nil
 		e.confirmNoCallback = nil
 		e.mode = ModeEdit
+	}
+}
+
+// --- Bracketed paste ---
+
+// handlePaste collects the keys of a terminal paste and inserts them as text
+// in one go: no auto-indent, one undo step.
+func (e *Editor) handlePaste(ev *tcell.EventPaste) {
+	if ev.Start() {
+		e.pasting = true
+		e.pasteBuf.Reset()
+		return
+	}
+	e.pasting = false
+	text := e.pasteBuf.String()
+	e.pasteBuf.Reset()
+	if text != "" {
+		e.insertPasted(text)
+	}
+}
+
+// insertPasted puts pasted text where the user is typing: the buffer, or
+// the open prompt (one line only there).
+func (e *Editor) insertPasted(text string) {
+	e.statusMsg = ""
+	oneLine := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ", "\t", " ").Replace(text)
+	switch e.mode {
+	case ModeEdit:
+		buf := e.currentBuffer()
+		if buf.IsReadOnly() {
+			e.setStatus("[Read-only]")
+			return
+		}
+		buf.ResetGoalCol()
+		buf.InsertText(text)
+	case ModeSearch:
+		e.searchTerm += oneLine
+		e.updateSearchMatches()
+	case ModeReplace:
+		if e.searchField == 0 {
+			e.searchTerm += oneLine
+			e.updateSearchMatches()
+		} else {
+			e.replaceTerm += oneLine
+		}
+	case ModeFilenamePrompt:
+		e.promptInput += strings.TrimSpace(oneLine)
+	case ModePasswordPrompt:
+		e.promptInput += strings.TrimRight(text, "\r\n")
+	case ModeJumpToLine:
+		for _, r := range text {
+			if r >= '0' && r <= '9' {
+				e.promptInput += string(r)
+			}
+		}
 	}
 }

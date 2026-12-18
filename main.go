@@ -87,6 +87,7 @@ func main() {
 		cfg.Theme = *themeFlag
 	}
 
+	editor.Version = Version
 	e, err := editor.New(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "eden: failed to start: %v\n", err)

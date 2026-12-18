@@ -1,0 +1,90 @@
+# EdenX — where it stands and what to do next
+
+Written 18 Dec 2026 after reading all of the code (v0.6.0, 11 commits, about 3,300 lines of Go)
+and running it in a terminal.
+
+## What it is
+
+`eden` is a terminal text editor in Go (tcell). Its one unusual feature is the `.ednx` format:
+a file encrypted with AES-256-GCM, with the key made from a password by Argon2id.
+Around that it has tabs, syntax colours for 16 languages, search and replace with regex,
+a file navigator, 8 themes, mouse clicks and wheel, undo/redo, read-only mode and a help overlay.
+
+The code is tidy and easy to follow: `editor.go` (state), `buffer.go` (text and editing),
+`keys.go` (one handler per mode), `render.go` (drawing), plus small files for syntax, search,
+themes, brackets, mouse and navigator. `go vet` is clean. There are no tests and no CI.
+
+## Bugs found (checked by running it)
+
+1. **Typing any non-ASCII letter corrupts the file.** The cursor column counts bytes, but typing
+   moves it one byte and Backspace/Delete/←/→ remove or skip one byte. Typing ` // șțăî` and
+   saving wrote broken bytes to disk. Every Romanian diacritic, accent or emoji does this.
+2. **`eden newfile.txt` refuses to start** ("no such file or directory") instead of opening an
+   empty buffer that is saved to that name.
+3. **Pasting from the terminal breaks indentation.** Bracketed paste is not turned on, so pasted
+   text arrives as typed keys and auto-indent adds indentation on every line (a "staircase").
+   Each pasted character is also its own undo step.
+4. **Undo keeps only the last 100 keystrokes**, one character each, and every keystroke copies
+   the whole file. On a large file this is slow and uses a lot of memory.
+5. **Copy/paste only works with xclip or xsel** (Linux X11). Nothing on macOS (pbcopy),
+   Wayland (wl-copy) or over SSH (OSC 52).
+6. **Saves are not atomic.** A crash or a full disk mid-write leaves a half-written file; for an
+   `.ednx` that means the secret is lost. Encrypted files are also written with mode 0644
+   (readable by other users of the machine) instead of 0600.
+7. Smaller ones:
+   - `Ctrl+I` is the same key as Tab in terminals, so "Ctrl+I case" in replace mode does nothing.
+   - Tabs always draw as 4 spaces instead of jumping to the next tab stop.
+   - Wide characters (CJK, emoji) take two cells but are counted as one, so the cursor drifts.
+   - CRLF files show a stray `\r` at the end of every line.
+   - Help overlay hardcodes "v0.6.0" instead of the build's version.
+   - Every frame walks the whole file to place the cursor, and every drawn cell scans every search
+     match: both slow down on big files.
+   - Status bar pads by bytes, so a filename with diacritics shifts the right-hand side.
+
+## Crypto review
+
+Sound choices (AES-256-GCM, random 32-byte salt and 12-byte nonce, Argon2id 3 passes / 64 MB).
+Worth fixing in a format version 2, while keeping version 1 readable:
+- Store the Argon2 settings in the header, so they can be raised later without breaking old files.
+- Authenticate the header (pass it as GCM additional data), so the version byte can't be changed.
+- Passwords live in Go strings, which can't be wiped; the "zeroing" today only clears a copy.
+  Keep them in byte slices end to end.
+
+## Project housekeeping
+
+- README says `git clone https://github.com/edenx/eden`, which doesn't exist; the Makefile module
+  name doesn't match go.mod (`edenx.dev/eden`). The site says Go 1.21+, go.mod needs 1.22.
+- No GitHub releases, so the only way to install is building from source.
+  `go install edenx.dev/eden@latest` could work with one `<meta name="go-import">` tag on edenx.dev.
+- No LICENSE file in the repo, though the README and site say MIT.
+- `make deb` uses `sed -i` the GNU way, so it fails on macOS.
+
+## Proposed order
+
+**Phase 1 — make it safe to use (no visible changes).** DONE 18 Dec 2026 (staged, not committed).
+- Bugs 1–6 fixed. The cursor moves by whole characters; undo records each change instead of
+  copying the file, goes back word by word, has no 100-step cap, and a paste or a Replace all
+  is one step. `eden newfile` opens an empty buffer (a new `*.ednx` asks for a password on save).
+  Bracketed paste is on. The clipboard uses pbcopy/pbpaste on macOS, wl-copy on Wayland, then
+  xclip/xsel, and OSC 52 over SSH or when no tool works. Saves go through a temp file and a
+  rename, keep the file's permissions and symlinks, and encrypted files are always 0600.
+- Also fixed on the way: tab stops, wide characters (CJK, emoji), control characters shown as
+  `^M`, case-insensitive search offsets, prompts' Backspace on diacritics, tab-bar click
+  positions, Up/Down keeping their column, scrolling cost (now depends on screen height, not
+  file size: typing at the end of a 200k-line file is ~20× faster), line numbers past 9,999,
+  help showing the real version.
+- Tests: buffer, layout, safe save, crypto, and the editor driven on a simulated screen.
+- Still open from the list above: Ctrl+I in replace mode, CRLF files (now visible as `^M`
+  instead of hidden, but not converted), passwords in Go strings, search highlight cost with
+  many matches, crypto format v2.
+
+**Phase 2 — make it nicer to look at.** Pick a direction from the mockup canvas
+(tab bar, status bar, prompts, find, password dialog, file opening). Then build it.
+
+**Phase 3 — features that matter most for an editor people keep.**
+Pick from: mouse drag to select and double-click a word; current-line highlight; open-file
+fuzzy finder; recent files; "file changed on disk" warning; line endings and trailing-newline
+handling; Save all; reopen where you left off; `.ednx` format v2; GitHub releases + `go install`;
+CI with tests.
+
+**Phase 4 — website** to match (real screenshots of the new look, install options, og-image).
