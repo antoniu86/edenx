@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /eden/
+
+Sitemap: https://edenx.dev/sitemap.xml

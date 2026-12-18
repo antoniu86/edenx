@@ -1,7 +1,7 @@
 CLAUDE.md
 
 # Build output
-eden
+/eden
 dist/
 
 # Debian package

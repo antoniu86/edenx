@@ -1,7 +1,8 @@
 # EdenX Makefile
 BINARY   = eden
-MODULE   = github.com/edenx/eden
-VERSION  = 0.6.0
+MODULE   = edenx.dev/eden
+VERSION  = 0.7.0
+PREFIX  ?= /usr/local
 LDFLAGS  = -ldflags "-X main.Version=$(VERSION) -s -w"
 
 .PHONY: all build install uninstall deb release clean
@@ -12,14 +13,15 @@ all: build
 build:
 	go build $(LDFLAGS) -o $(BINARY) .
 
-## install: Install eden to /usr/local/bin
+## install: Install eden to $(PREFIX)/bin (works with GNU and BSD/macOS install)
 install: build
-	install -Dm755 $(BINARY) /usr/local/bin/$(BINARY)
-	@echo "Installed: /usr/local/bin/$(BINARY)"
+	install -d $(DESTDIR)$(PREFIX)/bin
+	install -m 755 $(BINARY) $(DESTDIR)$(PREFIX)/bin/$(BINARY)
+	@echo "Installed: $(DESTDIR)$(PREFIX)/bin/$(BINARY)"
 
-## uninstall: Remove eden from /usr/local/bin
+## uninstall: Remove eden from $(PREFIX)/bin
 uninstall:
-	rm -f /usr/local/bin/$(BINARY)
+	rm -f $(DESTDIR)$(PREFIX)/bin/$(BINARY)
 	@echo "Uninstalled"
 
 ## deb: Build a .deb package (requires dpkg-deb)
@@ -28,7 +30,7 @@ deb: build
 	mkdir -p .debpkg/DEBIAN
 	cp $(BINARY) .debpkg/usr/local/bin/
 	cp debian/control .debpkg/DEBIAN/control
-	sed -i "s/^Version:.*/Version: $(VERSION)/" .debpkg/DEBIAN/control
+	sed -i.bak "s/^Version:.*/Version: $(VERSION)/" .debpkg/DEBIAN/control && rm .debpkg/DEBIAN/control.bak
 	dpkg-deb --build .debpkg $(BINARY)_$(VERSION)_amd64.deb
 	rm -rf .debpkg
 	@echo "Built: $(BINARY)_$(VERSION)_amd64.deb"

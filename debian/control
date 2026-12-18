@@ -1,5 +1,5 @@
 Package: eden
-Version: 0.6.0
+Version: 0.7.0
 Section: editors
 Priority: optional
 Architecture: amd64
@@ -9,11 +9,9 @@ Description: EdenX terminal text editor
  A fast, minimal terminal text editor with support for encrypted files.
  .
  Features include:
-  - AES-256-GCM encrypted file format (.ednx)
-  - Syntax highlighting for 16 languages
-  - Mouse support (click, scroll, tab bar)
-  - Multi-buffer tabbed editing
-  - Incremental search and replace with regex
-  - File navigator overlay
-  - Multiple color themes
-  - System clipboard integration
+  - AES-256-GCM encrypted file format (.ednx), Argon2id key derivation
+  - Open files by name (Ctrl+P) and a file list sidebar (Ctrl+B)
+  - Find and replace with regex
+  - Syntax highlighting for 16 languages, 8 color themes
+  - Mouse support: click, drag to select, scroll, tabs and buttons
+  - System clipboard integration, including over SSH (OSC 52)

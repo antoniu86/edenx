@@ -23,17 +23,22 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 
 ## Install
 
-**From source (any Linux):**
+**With Go 1.22 or newer:**
+```bash
+go install edenx.dev/eden@latest
+```
+
+**From source (Linux, macOS):**
 ```bash
 git clone https://github.com/antoniu86/edenx
 cd edenx
-make && make install
+make && sudo make install     # PREFIX=/usr/local by default
 ```
 
 **Debian/Ubuntu (.deb):**
 ```bash
 make deb
-sudo apt install ./eden_0.6.0_amd64.deb
+sudo apt install ./eden_0.7.0_amd64.deb
 ```
 
 ## Usage

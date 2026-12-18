@@ -99,5 +99,10 @@ Pick from: double-click a word; command list in Ctrl+P; "file changed on disk" w
 handling; Save all; reopen where you left off; `.ednx` format v2; GitHub releases + `go install`;
 CI with tests.
 
-**Phase 4 — website** to match (docs/index.html still lists the old keys: Ctrl+N navigator,
-y/n/a replace) (real screenshots of the new look, install options, og-image).
+**Phase 4 — website.** BUILT 18 Dec 2026: direction A ("Dark terminal") picked from
+https://claude.ai/artifact/BYbJKUeAtaPteQnjYweoDQ, with all 8 themes in a clickable switcher
+(each shown with a different file). Real screenshots in docs/img (lossless WebP, made from
+tmux captures), og-image.png, docs/eden/ go-import page so `go install edenx.dev/eden@latest`
+works, robots.txt, sitemap.xml. Also: `make install`/`make deb` work on macOS (PREFIX,
+DESTDIR), version 0.7.0, `go install` builds report their module version.
+Still to do after pushing: tag v0.7.0 and check `GOPROXY=direct go install edenx.dev/eden@latest`. (real screenshots of the new look, install options, og-image).

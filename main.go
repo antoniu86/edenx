@@ -4,13 +4,25 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
+	"strings"
 
 	"edenx.dev/eden/internal/config"
 	"edenx.dev/eden/internal/editor"
 )
 
-// Version is set at build time via -ldflags "-X main.Version=..."
+// Version is set at build time via -ldflags "-X main.Version=...".
+// Builds made with `go install edenx.dev/eden@vX.Y.Z` take it from the module.
 var Version = "dev"
+
+func init() {
+	if Version != "dev" {
+		return
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		Version = strings.TrimPrefix(info.Main.Version, "v")
+	}
+}
 
 const helpText = `EdenX v%s — a fast, minimal terminal text editor with encrypted file support.
 Author: Temian Antoniu Mihai <antoniu@temian.ro>
@@ -18,6 +30,9 @@ Website: https://edenx.dev
 
 Usage:
   eden [options] [file ...]
+
+Install:
+  go install edenx.dev/eden@latest
 
 Options:
   --theme NAME   Set colour theme: default, monokai, ocean, solarized, rose, green, dark, light

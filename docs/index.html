@@ -5,41 +5,45 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
   <!-- SEO -->
-  <title>EdenX — Fast, Minimal Terminal Text Editor with Encryption</title>
-  <meta name="description" content="EdenX (eden) is a fast, minimal terminal text editor written in Go with built-in AES-256-GCM encrypted file support (.ednx), syntax highlighting, regex search, mouse support, and more." />
-  <meta name="keywords" content="terminal text editor, encrypted text editor, go editor, cli editor, ednx, eden editor, minimal editor, linux editor, syntax highlighting" />
+  <title>EdenX — a terminal text editor that keeps your secrets</title>
+  <meta name="description" content="eden is a fast terminal text editor written in Go. Tabs, a file finder, find and replace, 8 themes, and files encrypted with your password (.ednx, AES-256-GCM + Argon2id)." />
+  <meta name="keywords" content="terminal text editor, encrypted text editor, go editor, cli editor, ednx, eden editor, linux editor, macos terminal editor" />
   <meta name="author" content="Temian Antoniu Mihai" />
-  <link rel="canonical" href="https://edenx.dev" />
+  <meta name="theme-color" content="#1d1e1a" />
+  <link rel="canonical" href="https://edenx.dev/" />
 
   <!-- Open Graph -->
   <meta property="og:type" content="website" />
-  <meta property="og:url" content="https://edenx.dev" />
-  <meta property="og:title" content="EdenX — Terminal Text Editor with Encryption" />
-  <meta property="og:description" content="A fast, minimal terminal text editor written in Go with AES-256-GCM encryption, syntax highlighting, regex search, mouse support, and 8 themes." />
+  <meta property="og:url" content="https://edenx.dev/" />
+  <meta property="og:title" content="EdenX — a terminal text editor that keeps your secrets" />
+  <meta property="og:description" content="Tabs, a file finder, find and replace, 8 themes — and files encrypted with your password." />
   <meta property="og:image" content="https://edenx.dev/og-image.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
   <meta property="og:site_name" content="EdenX" />
 
   <!-- Twitter Card -->
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:url" content="https://edenx.dev" />
-  <meta name="twitter:title" content="EdenX — Terminal Text Editor with Encryption" />
-  <meta name="twitter:description" content="Fast, minimal terminal text editor written in Go with AES-256-GCM encryption, syntax highlighting, regex search, and mouse support." />
+  <meta name="twitter:title" content="EdenX — a terminal text editor that keeps your secrets" />
+  <meta name="twitter:description" content="Tabs, a file finder, find and replace, 8 themes — and files encrypted with your password." />
   <meta name="twitter:image" content="https://edenx.dev/og-image.png" />
 
-  <!-- Favicon -->
+  <!-- Lets `go install edenx.dev/eden@latest` find the code -->
+  <meta name="go-import" content="edenx.dev/eden git https://github.com/antoniu86/edenx" />
+
   <link rel="icon" type="image/svg+xml" href="favicon.svg" />
 
-  <!-- JSON-LD Structured Data -->
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "EdenX",
     "alternateName": "eden",
-    "description": "A fast, minimal terminal text editor written in Go with built-in AES-256-GCM encrypted file support (.ednx format). Features syntax highlighting for 16 languages, regex search and replace, mouse support, multi-tab editing, bracket matching, soft word wrap, auto-indent, 8 colour themes, undo/redo, and a file navigator.",
-    "url": "https://edenx.dev",
+    "description": "A fast terminal text editor written in Go with files encrypted by password (.ednx: AES-256-GCM, Argon2id), tabs, a file finder, find and replace with regex, mouse support and 8 colour themes.",
+    "url": "https://edenx.dev/",
     "applicationCategory": "DeveloperApplication",
-    "operatingSystem": "Linux, macOS, Windows",
+    "operatingSystem": "Linux, macOS",
+    "softwareVersion": "0.7.0",
     "programmingLanguage": "Go",
     "codeRepository": "https://github.com/antoniu86/edenx",
     "author": {
@@ -52,320 +56,167 @@
   }
   </script>
 
-  <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323:wght@400&display=swap" rel="stylesheet" />
-
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="style.css" />
+  <script src="site.js" defer></script>
 
-  <!-- Google tag (gtag.js) --> 
+  <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-5QEXBWBF1C"></script>
   <script>
-    window.dataLayer = window.dataLayer || []; 
-    function gtag(){dataLayer.push(arguments);} 
-    gtag('js', new Date()); 
-    
-    gtag('config', 'G-5QEXBWBF1C'); 
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-5QEXBWBF1C');
   </script>
 </head>
 <body>
 
-<!-- ── Navigation ─────────────────────────────────────────── -->
-<nav>
-  <div class="container">
-    <div class="nav-logo">&gt;_ eden<span>x</span></div>
-    <ul class="nav-links">
-      <li><a href="#features">Features</a></li>
-      <li><a href="#install">Install</a></li>
-      <li><a href="#shortcuts">Shortcuts</a></li>
-      <li><a href="https://github.com/antoniu86" target="_blank" rel="noopener">@antoniu86</a></li>
-      <li><a href="https://github.com/antoniu86/edenx" target="_blank" rel="noopener">GitHub</a></li>
+<header class="top">
+  <nav class="wrap nav" aria-label="Main">
+    <a href="#" class="logo">&gt;_ eden<span>x</span></a>
+    <div class="nav-links">
+      <a href="#encryption">Encryption</a>
+      <a href="#features">Features</a>
+      <a href="#themes">Themes</a>
+      <a href="#install">Install</a>
+      <a href="#keys">Keys</a>
+      <a href="https://github.com/antoniu86/edenx">GitHub</a>
+    </div>
+  </nav>
+</header>
+
+<main>
+  <section class="wrap hero">
+    <p class="eyebrow">v0.7.0 · Linux &amp; macOS · MIT</p>
+    <h1>A terminal editor that keeps your secrets.</h1>
+    <p class="lead">Edit any file with tabs, find and replace, and a file finder. Save the sensitive ones as <code class="ednx">.ednx</code>, encrypted with a password only you know.</p>
+    <div class="actions">
+      <div class="cmd">
+        <span class="prompt">$</span><code id="install-cmd">go install edenx.dev/eden@latest</code>
+        <button type="button" class="copy" data-copy="install-cmd">Copy</button>
+      </div>
+      <a class="button-ghost" href="https://github.com/antoniu86/edenx">View on GitHub</a>
+    </div>
+    <figure class="window window-hero">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span>eden server.go notes.md</span></div>
+      <img src="img/hero.webp" width="1686" height="1200" alt="eden editing server.go, with the file list open on the left and the status bar at the bottom" />
+    </figure>
+  </section>
+
+  <section id="encryption" class="wrap section">
+    <p class="eyebrow amber">◆ .ednx</p>
+    <h2>Encrypt a file in three steps.</h2>
+    <p class="sub">Press Ctrl+E. Pick a name, type a password, type it again. The plain file can stay, or eden deletes it for you. Next time you open it, eden asks for the password.</p>
+    <div class="grid-2">
+      <figure class="shot">
+        <img src="img/encrypt.webp" width="1348" height="960" loading="lazy" alt="Save encrypted, step 2 of 3: a password field with a strength meter showing strong" />
+        <figcaption>Step 2 of 3: the password, with a strength meter.</figcaption>
+      </figure>
+      <figure class="shot">
+        <img src="img/unlock.webp" width="1348" height="960" loading="lazy" alt="The Unlock notes.ednx dialog asking for the password" />
+        <figcaption>Opening it later: one password, then you're editing.</figcaption>
+      </figure>
+    </div>
+    <ul class="facts">
+      <li><strong>AES-256-GCM</strong>Encrypts and seals the text, so a changed file won't open.</li>
+      <li><strong>Argon2id</strong>Turns the password into a key: 3 passes over 64 MB.</li>
+      <li><strong>Private on disk</strong>Saved so only you can read it (0600), never half-written.</li>
+      <li><strong>Never listed</strong>Encrypted files stay out of the recent-files list.</li>
     </ul>
-  </div>
-</nav>
+  </section>
 
-<!-- ── Hero ───────────────────────────────────────────────── -->
-<section id="hero">
-  <div class="container">
-    <h1 class="hero-title">EDEN<span style="color:var(--fg2)">X</span></h1>
-    <p class="hero-tagline">fast &nbsp;·&nbsp; minimal &nbsp;·&nbsp; encrypted &nbsp;·&nbsp; v0.6.0</p>
-    <p class="hero-desc">
-      A terminal text editor written in Go.
-      Edit any file. Encrypt any secret.
-      No dependencies, no noise.
-    </p>
-
-    <div class="hero-actions">
-      <a href="#install" class="btn btn-primary">Get Started</a>
-      <a href="https://github.com/antoniu86/edenx" target="_blank" rel="noopener" class="btn btn-secondary">View on GitHub</a>
+  <section id="features" class="wrap section">
+    <h2>Everything else you'd expect.</h2>
+    <div class="grid-2 cards">
+      <figure class="card">
+        <img src="img/open.webp" width="1348" height="960" loading="lazy" alt="The Ctrl+P file finder matching server.go, serve.go and service.go for the letters srv" />
+        <figcaption><kbd>Ctrl+P</kbd> opens any file by typing part of its name.</figcaption>
+      </figure>
+      <figure class="card">
+        <img src="img/find.webp" width="1348" height="960" loading="lazy" alt="The find and replace box replacing Addr with Listen, match 3 of 4 highlighted" />
+        <figcaption><kbd>Ctrl+R</kbd> finds and replaces, with regex and $1 groups.</figcaption>
+      </figure>
     </div>
+    <ul class="list-3">
+      <li><strong>Tabs and a file list</strong>Ctrl+B shows the folder as a tree. Click, or use the arrows.</li>
+      <li><strong>Any language, any letter</strong>Syntax colours for 16 languages. Diacritics, CJK and emoji just work.</li>
+      <li><strong>Undo that makes sense</strong>Word by word, as far back as you like. A paste is one step.</li>
+      <li><strong>Mouse when you want it</strong>Click, drag to select, scroll, click tabs and buttons.</li>
+      <li><strong>Copy over SSH</strong>Uses your clipboard on macOS, Wayland and X11, and over SSH too.</li>
+      <li><strong>Safe saves</strong>A crash or a full disk never leaves a half-written file.</li>
+    </ul>
+  </section>
 
-    <!-- Terminal mockup -->
-    <div class="terminal" role="img" aria-label="EdenX editor screenshot mockup">
-      <div class="terminal-bar">
-        <span class="terminal-dot dot-red"></span>
-        <span class="terminal-dot dot-yellow"></span>
-        <span class="terminal-dot dot-green"></span>
-        <span class="terminal-title">eden — secrets.ednx</span>
-      </div>
-      <div class="terminal-body">
-        <div class="t-tabbar">
-          <span class="t-tab-active">[enc] secrets.ednx</span>
-          <span class="t-tab">│</span>
-          <span class="t-tab">main.go</span>
-        </div>
-
-        <div><span class="t-linenum">   1 </span><span class="t-keyword">package</span> <span class="t-type">config</span></div>
-        <div><span class="t-linenum">   2 </span></div>
-        <div><span class="t-linenum">   3 </span><span class="t-comment">// Database credentials</span></div>
-        <div><span class="t-linenum">   4 </span><span class="t-keyword">const</span> <span class="t-func">DBPassword</span> = <span class="t-str">"hunter2"</span></div>
-        <div><span class="t-linenum">   5 </span><span class="t-keyword">const</span> <span class="t-func">APIKey</span>    = <span class="t-str">"sk-proj-..."</span></div>
-        <div><span class="t-linenum">   6 </span></div>
-        <div><span class="t-linenum">   7 </span><span class="t-keyword">var</span> <span class="t-func">Endpoints</span> = []<span class="t-type">string</span>{<span class="t-cursor"></span></div>
-
-        <div class="t-statusbar">
-          <span>[enc] secrets.ednx &nbsp; 7:32 &nbsp; [monokai]</span>
-          <span class="status-right">Ctrl+S=save &nbsp; Ctrl+E=encrypt &nbsp; Ctrl+Q=close &nbsp; F1=help</span>
-        </div>
-      </div>
+  <section id="themes" class="wrap section">
+    <div class="head-row">
+      <h2>8 themes. F2 cycles them.</h2>
+      <p class="muted">Your pick is remembered. Click one to see it.</p>
     </div>
-  </div>
-</section>
+    <div class="theme-picker" role="group" aria-label="Themes">
+      <button type="button" data-theme="default" data-file="deploy.sh" data-lang="Shell" data-note="Uses your terminal's own colours, whatever they are." aria-pressed="false" style="--bg:#1e1f22;--dot:#0dbc79">default</button>
+      <button type="button" data-theme="monokai" data-file="server.go" data-lang="Go" data-note="The classic: warm dark with bright accents." aria-pressed="true" style="--bg:#272822;--dot:#a6e22e">monokai</button>
+      <button type="button" data-theme="ocean" data-file="app.py" data-lang="Python" data-note="Deep blue, easy on the eyes." aria-pressed="false" style="--bg:#0f192d;--dot:#82c8ff">ocean</button>
+      <button type="button" data-theme="solarized" data-file="config.yaml" data-lang="YAML" data-note="Muted colours on a blue-green dark." aria-pressed="false" style="--bg:#002b36;--dot:#6c71c4">solarized</button>
+      <button type="button" data-theme="rose" data-file="README.md" data-lang="Markdown" data-note="Warm dark with rose and mauve tones." aria-pressed="false" style="--bg:#231c23;--dot:#dcaa78">rose</button>
+      <button type="button" data-theme="green" data-file="main.rs" data-lang="Rust" data-note="Green on black, like an old terminal." aria-pressed="false" style="--bg:#002800;--dot:#00c864">green</button>
+      <button type="button" data-theme="dark" data-file="index.js" data-lang="JavaScript" data-note="Neutral dark grey with soft colours." aria-pressed="false" style="--bg:#1e1e1e;--dot:#dcdcaa">dark</button>
+      <button type="button" data-theme="light" data-file="package.json" data-lang="JSON" data-note="For bright rooms and daylight." aria-pressed="false" style="--bg:#fcfcfc;--dot:#795e26">light</button>
+    </div>
+    <figure class="window theme-preview">
+      <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i><span id="theme-cmd">eden --theme monokai server.go</span></div>
+      <img id="theme-img" src="img/themes/monokai.webp" width="1348" height="880" loading="lazy" alt="eden in the monokai theme, editing server.go" />
+    </figure>
+    <p class="theme-note" aria-live="polite"><strong id="theme-name">monokai</strong> · <span id="theme-desc">The classic: warm dark with bright accents.</span> <span class="muted" id="theme-file">Shown with server.go (Go).</span></p>
+  </section>
 
-<div class="pixel-divider"></div>
-
-<!-- ── Features ───────────────────────────────────────────── -->
-<section id="features">
-  <div class="container">
-    <h2 class="section-heading">// Features</h2>
-    <p class="section-sub">Everything you need. Nothing you don't.</p>
-
-    <div class="features-grid">
-      <div class="feature-card">
-        <span class="feature-icon">🔐</span>
-        <div class="feature-title">AES-256 Encryption</div>
-        <p class="feature-desc">
-          Save any file as <code>.ednx</code> — encrypted with AES-256-GCM
-          and Argon2id key derivation. Press <code>Ctrl+E</code>.
-        </p>
+  <section id="install" class="wrap section">
+    <h2>Install</h2>
+    <div class="grid-3">
+      <div class="box">
+        <h3>With Go 1.22 or newer</h3>
+        <pre><span class="prompt">$</span> go install edenx.dev/eden@latest</pre>
       </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">✨</span>
-        <div class="feature-title">Syntax Highlighting</div>
-        <p class="feature-desc">
-          Regex-based highlighting for 16 languages: Go, Python, JS/TS, Rust,
-          C/C++, Ruby, PHP, HTML, XML, CSS/SCSS, JSON, YAML, TOML, Markdown, Shell, Makefile.
-        </p>
+      <div class="box">
+        <h3>From source</h3>
+        <pre><span class="prompt">$</span> git clone https://github.com/antoniu86/edenx
+<span class="prompt">$</span> cd edenx &amp;&amp; make
+<span class="prompt">$</span> sudo make install</pre>
       </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">📑</span>
-        <div class="feature-title">Multi-Tab Editing</div>
-        <p class="feature-desc">
-          Open multiple files as tabs. Switch with <code>Alt+←/→</code>,
-          create with <code>Ctrl+T</code>, close with <code>Ctrl+W</code>.
-          Click tabs with the mouse.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">🔍</span>
-        <div class="feature-title">Search &amp; Replace</div>
-        <p class="feature-desc">
-          Incremental search (<code>Ctrl+F</code>) and replace (<code>Ctrl+R</code>).
-          Toggle case sensitivity (<code>Ctrl+I</code>) or full regex mode
-          (<code>Ctrl+G</code>) with <code>$1</code> capture groups in replacements.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">🖱️</span>
-        <div class="feature-title">Mouse Support</div>
-        <p class="feature-desc">
-          Click anywhere to position the cursor. Scroll with the mouse wheel.
-          Click the tab bar to switch buffers. Works alongside all keyboard shortcuts.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">🎨</span>
-        <div class="feature-title">8 Colour Themes</div>
-        <p class="feature-desc">
-          default, monokai, ocean, solarized, rose, green, dark, light.
-          Cycle live with <code>F2</code>. Persisted to
-          <code>~/.config/eden/config.json</code>.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">✏️</span>
-        <div class="feature-title">Smart Editing</div>
-        <p class="feature-desc">
-          Auto-indent, soft word wrap, bracket matching highlight,
-          word-by-word navigation (<code>Ctrl+←/→</code>),
-          duplicate line (<code>Ctrl+D</code>), move line (<code>Alt+↑/↓</code>).
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">↩</span>
-        <div class="feature-title">Undo / Redo</div>
-        <p class="feature-desc">
-          Full-snapshot undo stack (<code>Ctrl+Z</code> / <code>Ctrl+Y</code>)
-          with 100-entry cap. Works across multi-line edits, pastes, and line operations.
-        </p>
-      </div>
-
-      <div class="feature-card">
-        <span class="feature-icon">📁</span>
-        <div class="feature-title">File Navigator &amp; Read-Only</div>
-        <p class="feature-desc">
-          Browse and open files without leaving the editor (<code>Ctrl+N</code>).
-          Open files safely with <code>eden -r file</code> or toggle
-          read-only at any time with <code>F3</code>.
-        </p>
+      <div class="box">
+        <h3>Debian / Ubuntu</h3>
+        <pre><span class="prompt">$</span> make deb
+<span class="prompt">$</span> sudo apt install ./eden_0.7.0_amd64.deb</pre>
       </div>
     </div>
-  </div>
-</section>
+    <pre class="usage"><span class="prompt">$</span> eden notes.md          <span class="comment"># open (or create) a file</span>
+<span class="prompt">$</span> eden secrets.ednx      <span class="comment"># asks for its password</span>
+<span class="prompt">$</span> eden -r server.log     <span class="comment"># read-only</span>
+<span class="prompt">$</span> eden --help            <span class="comment"># every option and key</span></pre>
+  </section>
 
-<div class="pixel-divider"></div>
+  <section id="keys" class="wrap section">
+    <h2>Keys you'll use most</h2>
+    <p class="muted">F1 in eden lists them all.</p>
+    <dl class="keys">
+      <div><dt>Ctrl+P</dt><dd>Open a file by name</dd></div>
+      <div><dt>Ctrl+B</dt><dd>File list</dd></div>
+      <div><dt>Ctrl+S</dt><dd>Save</dd></div>
+      <div><dt class="amber">Ctrl+E</dt><dd>Save encrypted / change password</dd></div>
+      <div><dt>Ctrl+F</dt><dd>Find</dd></div>
+      <div><dt>Ctrl+R</dt><dd>Find and replace</dd></div>
+      <div><dt>Ctrl+Z / Y</dt><dd>Undo / redo</dd></div>
+      <div><dt>Ctrl+W</dt><dd>Close tab</dd></div>
+      <div><dt>Ctrl+Q</dt><dd>Quit</dd></div>
+    </dl>
+  </section>
+</main>
 
-<!-- ── Install ─────────────────────────────────────────────── -->
-<section id="install">
-  <div class="container">
-    <h2 class="section-heading">// Install</h2>
-    <p class="section-sub">Build from source in seconds.</p>
-
-    <div class="code-block">
-      <div><span class="comment"># Clone the repo</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">git clone</span> <span class="arg">https://github.com/antoniu86/edenx</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">cd</span> <span class="arg">edenx</span></div>
-    </div>
-
-    <div class="code-block">
-      <div><span class="comment"># Build and install</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">make</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">make install</span> &nbsp;<span class="comment"># copies eden to /usr/local/bin</span></div>
-    </div>
-
-    <div class="code-block">
-      <div><span class="comment"># Usage</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">eden</span> <span class="arg">file.txt</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">eden</span> <span class="arg">secrets.ednx</span> &nbsp;<span class="comment"># opens encrypted file</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">eden</span> <span class="arg">--theme monokai</span> <span class="arg">notes.md</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">eden</span> <span class="arg">-r</span> <span class="arg">file.txt</span> &nbsp;<span class="comment"># open read-only</span></div>
-      <div><span class="prompt">$ </span><span class="cmd">eden</span> <span class="arg">--help</span></div>
-    </div>
-
-    <p style="color: var(--fg2); font-size: 18px;">
-      Requires <a href="https://go.dev" target="_blank" rel="noopener">Go 1.21+</a>.
-      Dependencies are fetched automatically via <code>go mod tidy</code>.
-    </p>
-  </div>
-</section>
-
-<div class="pixel-divider"></div>
-
-<!-- ── Shortcuts ──────────────────────────────────────────── -->
-<section id="shortcuts">
-  <div class="container">
-    <h2 class="section-heading">// Shortcuts</h2>
-    <p class="section-sub">Everything at your fingertips.</p>
-
-    <div class="shortcuts-grid">
-      <div class="shortcut-group">
-        <h3>FILE</h3>
-        <div class="shortcut-row"><span class="key">Ctrl+S</span><span class="shortcut-desc">Save</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+E</span><span class="shortcut-desc">Save encrypted (.ednx)</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+Q</span><span class="shortcut-desc">Quit</span></div>
-      </div>
-
-      <div class="shortcut-group">
-        <h3>EDIT</h3>
-        <div class="shortcut-row"><span class="key">Ctrl+Z / Ctrl+Y</span><span class="shortcut-desc">Undo / Redo</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+A</span><span class="shortcut-desc">Select all</span></div>
-        <div class="shortcut-row"><span class="key">Shift+Arrow</span><span class="shortcut-desc">Extend selection</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+C</span><span class="shortcut-desc">Copy selection</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+X</span><span class="shortcut-desc">Cut selection</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+V</span><span class="shortcut-desc">Paste</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+D</span><span class="shortcut-desc">Duplicate line</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+K</span><span class="shortcut-desc">Delete to end of line</span></div>
-        <div class="shortcut-row"><span class="key">Alt+↑ / Alt+↓</span><span class="shortcut-desc">Move line up / down</span></div>
-      </div>
-
-      <div class="shortcut-group">
-        <h3>NAVIGATION</h3>
-        <div class="shortcut-row"><span class="key">Arrow keys</span><span class="shortcut-desc">Move cursor</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+← / Ctrl+→</span><span class="shortcut-desc">Jump word left / right</span></div>
-        <div class="shortcut-row"><span class="key">Home / End</span><span class="shortcut-desc">Start / end of line</span></div>
-        <div class="shortcut-row"><span class="key">PgUp / PgDn</span><span class="shortcut-desc">Scroll by page</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+J</span><span class="shortcut-desc">Jump to line number</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+T</span><span class="shortcut-desc">New tab</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+W</span><span class="shortcut-desc">Close tab</span></div>
-        <div class="shortcut-row"><span class="key">Alt+← / Alt+→</span><span class="shortcut-desc">Switch tabs</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+N</span><span class="shortcut-desc">File navigator</span></div>
-      </div>
-
-      <div class="shortcut-group">
-        <h3>SEARCH &amp; REPLACE</h3>
-        <div class="shortcut-row"><span class="key">Ctrl+F</span><span class="shortcut-desc">Search</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+R</span><span class="shortcut-desc">Search &amp; Replace</span></div>
-        <div class="shortcut-row"><span class="key">↑ / ↓</span><span class="shortcut-desc">Previous / next match</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+I</span><span class="shortcut-desc">Toggle case-insensitive</span></div>
-        <div class="shortcut-row"><span class="key">Ctrl+G</span><span class="shortcut-desc">Toggle regex mode</span></div>
-        <div class="shortcut-row"><span class="key">y / n / a</span><span class="shortcut-desc">Replace / skip / replace all</span></div>
-      </div>
-
-      <div class="shortcut-group">
-        <h3>VIEW</h3>
-        <div class="shortcut-row"><span class="key">F1</span><span class="shortcut-desc">In-editor help overlay</span></div>
-        <div class="shortcut-row"><span class="key">F2</span><span class="shortcut-desc">Cycle theme</span></div>
-        <div class="shortcut-row"><span class="key">F3</span><span class="shortcut-desc">Toggle read-only mode</span></div>
-      </div>
-
-      <div class="shortcut-group">
-        <h3>CONFIG</h3>
-        <div class="shortcut-row">
-          <span style="font-size:17px; color: var(--fg2);">~/.config/eden/config.json</span>
-        </div>
-        <div class="shortcut-row">
-          <span class="key">theme</span>
-          <span class="shortcut-desc">default, monokai, ocean, solarized, rose, green, dark, light</span>
-        </div>
-        <div class="shortcut-row">
-          <span class="key">tab_width</span>
-          <span class="shortcut-desc">spaces per tab (default: 4)</span>
-        </div>
-        <div class="shortcut-row">
-          <span class="key">expand_tabs</span>
-          <span class="shortcut-desc">spaces instead of \t (default: true)</span>
-        </div>
-        <div class="shortcut-row">
-          <span style="font-size:17px; color: var(--yellow);">{"theme": "dark", "tab_width": 4}</span>
-        </div>
-      </div>
-    </div>
-  </div>
-</section>
-
-<div class="pixel-divider"></div>
-
-<!-- ── Footer ─────────────────────────────────────────────── -->
-<footer>
-  <div class="container">
-    <div class="footer-logo">&gt;_ edenx</div>
-    <p>Built by <a href="https://github.com/antoniu86" target="_blank" rel="noopener">Temian Antoniu Mihai</a>
-       &nbsp;·&nbsp; <a href="mailto:antoniu@temian.ro">antoniu@temian.ro</a></p>
-    <p>
-      <a href="https://github.com/antoniu86/edenx" target="_blank" rel="noopener">GitHub</a>
-      &nbsp;·&nbsp; MIT License
-    </p>
-    <p style="margin-top: 16px; font-size: 16px; color: #49483e;">
-      &copy; 2026 edenx.dev
-    </p>
+<footer class="foot">
+  <div class="wrap foot-row">
+    <span><span class="logo-small">&gt;_ edenx</span> · © 2026 Temian Antoniu Mihai · MIT License</span>
+    <span class="foot-links"><a href="https://github.com/antoniu86/edenx">GitHub</a><a href="mailto:antoniu@temian.ro">antoniu@temian.ro</a></span>
   </div>
 </footer>
 
