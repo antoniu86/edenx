@@ -11,6 +11,9 @@ type Config struct {
 	Theme      string `json:"theme"`
 	TabWidth   int    `json:"tab_width"`
 	ExpandTabs bool   `json:"expand_tabs"`
+	// SidebarWidth is the file list's width in columns; 0 means it follows
+	// the window. Set by dragging its border or with < and > in the list.
+	SidebarWidth int `json:"sidebar_width,omitempty"`
 }
 
 func Default() *Config {

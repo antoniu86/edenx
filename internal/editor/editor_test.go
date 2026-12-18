@@ -814,3 +814,66 @@ func TestCtrlPWithOneTabShowsNoTabSection(t *testing.T) {
 		t.Fatal("OPEN TABS shown with a single tab")
 	}
 }
+
+func TestSidebarWidthFollowsWindowAndCanBeSet(t *testing.T) {
+	e, s := newTestEditor(t)
+	for _, c := range [][2]int{{80, 24}, {157, 39}, {220, 40}} {
+		if got := e.sideWidth(c[0]); got != c[1] {
+			t.Errorf("auto width at %d columns = %d, want %d", c[0], got, c[1])
+		}
+	}
+	s.SetSize(157, 30)
+	writeFile(t, filepath.Join(e.root, "a.txt"), "")
+	press(e, tcell.KeyCtrlB)
+	typeKeys(e, ">>")
+	if e.cfg.SidebarWidth != 43 {
+		t.Fatalf("after >> width = %d, want 43", e.cfg.SidebarWidth)
+	}
+	typeKeys(e, "<")
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".config", "eden", "config.json"))
+	if !strings.Contains(string(data), `"sidebar_width": 41`) {
+		t.Fatalf("width not saved: %s", data)
+	}
+	// The text moves with the border.
+	if got := screenRow(s, 1); !strings.Contains(got, "│   1") || utf8.RuneCountInString(got[:strings.Index(got, "│")]) != 40 {
+		t.Fatalf("row 1 = %q", got)
+	}
+}
+
+func TestDragSidebarBorder(t *testing.T) {
+	e, s := newTestEditor(t)
+	s.SetSize(120, 30)
+	writeFile(t, filepath.Join(e.root, "a.txt"), "")
+	press(e, tcell.KeyCtrlB)
+	border := e.sideWidth(120) - 1 // 29
+	e.handleMouse(tcell.NewEventMouse(border, 5, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(border+20, 5, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(border+20, 5, tcell.ButtonNone, 0))
+	if e.cfg.SidebarWidth != border+21 || e.dragSide {
+		t.Fatalf("width %d dragging=%v, want %d", e.cfg.SidebarWidth, e.dragSide, border+21)
+	}
+	// It can't squeeze the text below 40 columns.
+	e.handleMouse(tcell.NewEventMouse(border+20, 5, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(110, 5, tcell.Button1, 0))
+	e.handleMouse(tcell.NewEventMouse(110, 5, tcell.ButtonNone, 0))
+	if e.cfg.SidebarWidth != 80 {
+		t.Fatalf("width %d, want 80 (120 - 40)", e.cfg.SidebarWidth)
+	}
+}
+
+func TestSidebarStatusShowsFullPath(t *testing.T) {
+	e, s := newTestEditor(t)
+	writeFile(t, filepath.Join(e.root, "curs_python", "tema_13", "antoniu_tema_13_varianta_finala.py"), "")
+	press(e, tcell.KeyCtrlB)
+	press(e, tcell.KeyDown)
+	press(e, tcell.KeyRight) // open curs_python
+	press(e, tcell.KeyDown)
+	press(e, tcell.KeyRight) // open tema_13
+	press(e, tcell.KeyDown)
+	if row := screenRow(s, 23); !strings.Contains(row, "curs_python/tema_13/antoniu_tema_13_varianta_finala.py") {
+		t.Fatalf("status bar %q", row)
+	}
+	// The row itself keeps the end of the name.
+	findOnScreen(t, s, "…")
+	findOnScreen(t, s, "finala.py")
+}

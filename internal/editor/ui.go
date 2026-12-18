@@ -143,6 +143,34 @@ func (e *Editor) dimScreen() {
 // keyHint is one "key label" pair shown in the status bar.
 type keyHint struct{ key, label string }
 
+// truncateMiddle shortens s to fit w columns by cutting from its middle, so
+// the end of a name (and its extension) stays visible: "antoniu_t…a_13.py".
+func truncateMiddle(s string, w int) string {
+	if textWidth(s) <= w {
+		return s
+	}
+	if w <= 4 {
+		return truncate(s, w)
+	}
+	r := []rune(s)
+	tailW := (w - 1) / 2
+	if ext := strings.LastIndexByte(s, '.'); ext > 0 {
+		tailW = max(tailW, min(len([]rune(s[ext:]))+2, w-3))
+	}
+	tail := []rune{}
+	for i := len(r) - 1; i >= 0 && textWidth(string(append([]rune{r[i]}, tail...))) <= tailW; i-- {
+		tail = append([]rune{r[i]}, tail...)
+	}
+	head := []rune{}
+	for _, c := range r {
+		if textWidth(string(append(head, c)))+1+textWidth(string(tail)) > w {
+			break
+		}
+		head = append(head, c)
+	}
+	return string(head) + "…" + string(tail)
+}
+
 // truncate shortens s to fit w columns, ending with "…" when cut.
 func truncate(s string, w int) string {
 	if textWidth(s) <= w {

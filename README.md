@@ -66,6 +66,7 @@ eden --help               # show all options and shortcuts
 |---|---|
 | `Ctrl+P` | Open a file or switch tab |
 | `Ctrl+B` | File list (sidebar) |
+| `<` / `>` in the file list | Narrower / wider (or drag its border) |
 | `Ctrl+S` | Save |
 | `Ctrl+E` | Save encrypted (`.ednx`) / change password |
 | `Ctrl+N`, `Ctrl+T` | New tab |
@@ -127,6 +128,9 @@ eden --help               # show all options and shortcuts
 Themes: `default`, `monokai`, `ocean`, `solarized`, `rose`, `green`, `dark`, `light`
 
 Recently opened files are listed in `~/.config/eden/recent.json` (encrypted files never are).
+
+File list width: `sidebar_width` (columns). Left out, it follows the window (about a
+quarter, 24–40 columns); dragging the border or pressing `<` / `>` in the list sets it.
 
 Tab behaviour:
 - `tab_width` — visual width of a tab / spaces inserted (default: `4`)

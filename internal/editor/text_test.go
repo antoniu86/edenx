@@ -117,3 +117,22 @@ func TestPasswordStrength(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateMiddle(t *testing.T) {
+	cases := []struct {
+		in   string
+		w    int
+		want string
+	}{
+		{"short.py", 10, "short.py"},
+		{"antoniu_tema_13_varianta_finala.py", 16, "antoniu_…nala.py"},
+		{"antoniu_temaa_13.py", 12, "antoni…13.py"},
+		{"node_modules", 8, "node…les"},
+	}
+	for _, c := range cases {
+		got := truncateMiddle(c.in, c.w)
+		if got != c.want || textWidth(got) > c.w {
+			t.Errorf("truncateMiddle(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+}

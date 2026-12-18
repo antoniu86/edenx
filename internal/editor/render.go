@@ -18,7 +18,7 @@ func (e *Editor) gutterWidth() int {
 func (e *Editor) textArea(w int) (x, width int) {
 	x = e.gutterWidth()
 	if e.sideVisible(w) {
-		x += sideWidth
+		x += e.sideWidth(w)
 	}
 	return x, max(w-x, 1)
 }
@@ -44,13 +44,13 @@ func (e *Editor) draw() {
 	}
 	side := 0
 	if e.sideVisible(w) {
-		side = sideWidth
+		side = e.sideWidth(w)
 	}
 	contentTop, contentH := 1, h-2
 
 	e.drawTabBar(side, w)
 	if side > 0 {
-		e.drawSidebar(contentTop, contentH)
+		e.drawSidebar(contentTop, contentH, side)
 	}
 	e.drawContent(side, contentTop, contentH, w)
 	if e.mode == ModeEdit {
@@ -295,7 +295,7 @@ func (e *Editor) drawStatusBar(y, w int) {
 	case ModeFinder:
 		right = []keyHint{{"↑↓", "move"}, {"⏎", "open"}, {"Esc", "close"}}
 	case ModeSidebar:
-		right = []keyHint{{"↑↓", "move"}, {"⏎", "open"}, {"←→", "folders"}, {"Esc", "back to text"}}
+		right = []keyHint{{"↑↓", "move"}, {"⏎", "open"}, {"←→", "folders"}, {"<>", "width"}, {"Esc", "back to text"}}
 	case ModeHelp:
 		right = []keyHint{{"↑↓", "scroll"}, {"Esc", "close"}}
 	}
@@ -332,6 +332,8 @@ func (e *Editor) drawStatusBar(y, w int) {
 			}
 		}
 		left = []seg{{msg, bar}}
+	case e.mode == ModeSidebar:
+		left = []seg{{e.sideSelectedPath(), strong}}
 	case e.mode == ModeFinder || e.mode == ModeHelp:
 	default:
 		left = []seg{{buf.DisplayName(), strong.Bold(true)}}
@@ -387,6 +389,7 @@ var helpLines = []string{
 	"#FILES",
 	"Ctrl+P|Open a file or switch tab",
 	"Ctrl+B|File list (sidebar)",
+	"< / >|In the file list: narrower / wider",
 	"Ctrl+S|Save",
 	"Ctrl+E|Save encrypted (.ednx) / change password",
 	"Ctrl+N, Ctrl+T|New tab",

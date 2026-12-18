@@ -64,6 +64,7 @@ type Editor struct {
 	recent   []string // recently opened plain files, newest first
 	hits     []hit    // clickable areas of the last frame
 	mouseBtn tcell.ButtonMask
+	dragSide bool // the file list's border is being dragged
 
 	// Help overlay scroll
 	helpScroll int

@@ -20,6 +20,24 @@ func (e *Editor) handleMouse(ev *tcell.EventMouse) {
 		return
 	}
 
+	// Dragging the file list's border sets its width.
+	w, h := e.screen.Size()
+	if e.dragSide {
+		if btn&tcell.Button1 == 0 {
+			e.dragSide = false
+			e.setSideWidth(e.cfg.SidebarWidth)
+			return
+		}
+		e.cfg.SidebarWidth = clamp(x+1, sideMinW, max(sideMinW, w-sideMinText))
+		return
+	}
+	if pressed && e.sideVisible(w) && x == e.sideWidth(w)-1 && y >= 1 && y < h-1 &&
+		(e.mode == ModeEdit || e.mode == ModeSidebar) {
+		e.dragSide = true
+		e.cfg.SidebarWidth = e.sideWidth(w)
+		return
+	}
+
 	if pressed {
 		// Clickable things drawn on top come last, so look from the end.
 		for i := len(e.hits) - 1; i >= 0; i-- {

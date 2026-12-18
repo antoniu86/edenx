@@ -11,9 +11,26 @@ import (
 )
 
 const (
-	sideWidth    = 22 // columns, border included
 	sideMinTotal = 70 // narrower terminals don't show the sidebar
+	sideMinW     = 16 // narrowest the list can be made
+	sideMinText  = 40 // columns always left for the text
 )
+
+// sideWidth returns the file list's width (border included) in a window w
+// columns wide: the width the user set, or about a quarter of the window.
+func (e *Editor) sideWidth(w int) int {
+	if n := e.cfg.SidebarWidth; n > 0 {
+		return clamp(n, sideMinW, max(sideMinW, w-sideMinText))
+	}
+	return clamp(w/4, 24, 40)
+}
+
+// setSideWidth sets and remembers the file list's width.
+func (e *Editor) setSideWidth(n int) {
+	w, _ := e.screen.Size()
+	e.cfg.SidebarWidth = clamp(n, sideMinW, max(sideMinW, w-sideMinText))
+	_ = e.cfg.Save()
+}
 
 // sidebar is the Ctrl+B file list: the root folder as a tree.
 type sidebar struct {
@@ -157,13 +174,40 @@ func (e *Editor) handleSidebarKey(ev *tcell.EventKey) {
 		e.openFinder()
 	case tcell.KeyCtrlQ:
 		e.tryQuit()
+	case tcell.KeyRune:
+		w, _ := e.screen.Size()
+		switch ev.Rune() {
+		case '<', ',':
+			e.setSideWidth(e.sideWidth(w) - 2)
+		case '>', '.':
+			e.setSideWidth(e.sideWidth(w) + 2)
+		}
 	}
 }
 
-// drawSidebar draws the file list in columns [0, sideWidth) below the tab bar.
-func (e *Editor) drawSidebar(top, height int) {
+// sideSelectedPath is the full path of the selected row, for the status bar.
+func (e *Editor) sideSelectedPath() string {
+	s := &e.side
+	if s.idx < 0 || s.idx >= len(s.rows) {
+		return ""
+	}
+	r := s.rows[s.idx]
+	abs, _ := filepath.Abs(r.path)
+	p := e.displayPath(abs)
+	if r.dir && p != "." {
+		p += "/"
+	}
+	if p == "." {
+		p = filepath.Base(e.root) + "/"
+	}
+	return p
+}
+
+// drawSidebar draws the file list in columns [0, sw) below the tab bar.
+func (e *Editor) drawSidebar(top, height, sw int) {
 	t := e.theme
 	s := &e.side
+	sideWidth := sw
 	bg := st(t.EditorFg, t.SideBg)
 	focused := e.mode == ModeSidebar
 	listH := height - 1 // last row holds the hint
@@ -214,7 +258,7 @@ func (e *Editor) drawSidebar(top, height int) {
 		}
 		cx := e.text(1, y, sideWidth-1, indent, st(fg, rowBg))
 		cx = e.text(cx, y, sideWidth-1, icon, st(iconFg, rowBg))
-		e.text(cx, y, sideWidth-1, truncate(r.name, sideWidth-1-cx), st(fg, rowBg).Bold(bold))
+		e.text(cx, y, sideWidth-1, truncateMiddle(r.name, sideWidth-1-cx), st(fg, rowBg).Bold(bold))
 		idx := i
 		e.addHit(0, sideWidth-1, y, func() {
 			e.mode = ModeSidebar
