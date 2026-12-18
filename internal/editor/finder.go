@@ -35,6 +35,18 @@ type finderItem struct {
 	hits   map[int]bool // byte offsets of path that matched the query
 	score  int
 	recent bool
+	tab    *Buffer // an open tab (listed first when nothing is typed)
+}
+
+// section names the group an item is listed under when nothing is typed.
+func (it finderItem) section() string {
+	switch {
+	case it.tab != nil:
+		return "OPEN TABS"
+	case it.recent:
+		return "RECENT"
+	}
+	return "FILES"
 }
 
 // openFinder shows the file finder, listing the files under the root.
@@ -100,8 +112,24 @@ func (e *Editor) refilter() {
 	f.idx, f.top = 0, 0
 	if f.query == "" {
 		seen := map[string]bool{}
+		// Open tabs first, so Ctrl+P is also the way to switch tabs. The tab
+		// you were in before starts selected: Ctrl+P, Enter flips between two.
+		if len(e.buffers) > 1 {
+			for _, b := range e.buffers {
+				item := finderItem{path: "[untitled]", tab: b}
+				if b.filename != "" {
+					abs, _ := filepath.Abs(b.filename)
+					item.path, item.abs = e.displayPath(abs), abs
+					seen[abs] = true
+				}
+				if b == e.prevBuf {
+					f.idx = len(f.results)
+				}
+				f.results = append(f.results, item)
+			}
+		}
 		for _, abs := range e.recent {
-			if _, err := os.Stat(abs); err != nil {
+			if _, err := os.Stat(abs); err != nil || seen[abs] {
 				continue
 			}
 			seen[abs] = true
@@ -191,7 +219,7 @@ func (e *Editor) handleFinderKey(ev *tcell.EventKey) {
 		f.idx = max(min(f.idx+10, len(f.results)-1), 0)
 	case tcell.KeyEnter:
 		if f.idx < len(f.results) {
-			e.finderOpen(f.results[f.idx].abs)
+			e.finderPick(f.results[f.idx])
 		}
 	case tcell.KeyBackspace, tcell.KeyBackspace2:
 		f.query = dropLastRune(f.query)
@@ -209,6 +237,18 @@ func (e *Editor) closeFinder() {
 	}
 }
 
+// finderPick switches to a tab, or opens a file.
+func (e *Editor) finderPick(it finderItem) {
+	if it.tab != nil {
+		e.closeFinder()
+		if i := e.indexOf(it.tab); i >= 0 {
+			e.activeIdx = i
+		}
+		return
+	}
+	e.finderOpen(it.abs)
+}
+
 func (e *Editor) finderOpen(abs string) {
 	e.closeFinder()
 	if err := e.OpenFile(abs); err != nil {
@@ -224,7 +264,7 @@ func (e *Editor) drawFinder(w, h int) {
 	// As tall as the list needs, between 10 and 20 rows.
 	need := len(f.results) + 5
 	if f.query == "" {
-		need += 4 // section labels and the note about encrypted files
+		need += 6 // section labels and the note about encrypted files
 	}
 	bh := min(max(need, 10), 20, h-3)
 	bx, by := (w-bw)/2, 2
@@ -232,7 +272,7 @@ func (e *Editor) drawFinder(w, h int) {
 		by = 1
 	}
 	border := t.DimFg
-	e.box(bx, by, bw, bh, border, "Open file", "", t.EditorFg)
+	e.box(bx, by, bw, bh, border, "Open a file or tab", "", t.EditorFg)
 	panel := st(t.EditorFg, t.PanelBg)
 	dim := st(t.DimFg, t.PanelBg)
 	maxX := bx + bw - 2
@@ -259,12 +299,8 @@ func (e *Editor) drawFinder(w, h int) {
 	}
 	var rows []row
 	for i, it := range f.results {
-		if f.query == "" && (i == 0 || f.results[i-1].recent != it.recent) {
-			label := "FILES"
-			if it.recent {
-				label = "RECENT"
-			}
-			rows = append(rows, row{label: label, item: -1})
+		if f.query == "" && (i == 0 || f.results[i-1].section() != it.section()) {
+			rows = append(rows, row{label: it.section(), item: -1})
 		}
 		rows = append(rows, row{item: i})
 	}
@@ -335,14 +371,21 @@ func (e *Editor) drawFinder(w, h int) {
 				x = e.text(x, y, maxX-6, string(r), s)
 			}
 		}
-		for _, b := range e.buffers {
-			if b.filename != "" && sameFile(b.filename, it.abs) {
-				e.text(maxX-4, y, maxX, "open", st(t.DimFg, bg))
-				break
+		switch {
+		case it.tab != nil && it.tab == e.currentBuffer():
+			e.text(maxX-7, y, maxX, "current", st(t.DimFg, bg))
+		case it.tab != nil && it.tab.IsModified():
+			e.text(maxX-1, y, maxX, "●", st(t.Accent, bg))
+		case it.tab == nil:
+			for _, b := range e.buffers {
+				if b.filename != "" && sameFile(b.filename, it.abs) {
+					e.text(maxX-4, y, maxX, "open", st(t.DimFg, bg))
+					break
+				}
 			}
 		}
-		abs := it.abs
-		e.addHit(bx+1, bx+bw-1, y, func() { e.finderOpen(abs) })
+		item := it
+		e.addHit(bx+1, bx+bw-1, y, func() { e.finderPick(item) })
 	}
 	if f.query == "" {
 		y := by + bh - 2

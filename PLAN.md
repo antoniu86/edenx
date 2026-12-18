@@ -105,4 +105,4 @@ https://claude.ai/artifact/BYbJKUeAtaPteQnjYweoDQ, with all 8 themes in a clicka
 tmux captures), og-image.png, docs/eden/ go-import page so `go install edenx.dev/eden@latest`
 works, robots.txt, sitemap.xml. Also: `make install`/`make deb` work on macOS (PREFIX,
 DESTDIR), version 0.7.0, `go install` builds report their module version.
-Still to do after pushing: tag v0.7.0 and check `GOPROXY=direct go install edenx.dev/eden@latest`. (real screenshots of the new look, install options, og-image).
+Live 18 Dec 2026; v0.7.0 tagged; `go install edenx.dev/eden@latest` checked (direct and via proxy.golang.org). (real screenshots of the new look, install options, og-image).

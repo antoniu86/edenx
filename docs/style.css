@@ -117,6 +117,8 @@ kbd { font-weight: 700; color: var(--green); }
 .box pre, .usage { margin: 0; font-size: 14px; line-height: 1.7; color: var(--strong); white-space: pre-wrap; overflow-wrap: anywhere; }
 .usage { margin-top: 20px; padding: 18px 20px; background: var(--panel); border-radius: 12px; color: var(--soft); line-height: 1.8; white-space: pre; overflow-wrap: normal; overflow-x: auto; }
 .comment { color: #75715e; }
+.mac-note { margin-top: 16px; font-size: 15px; }
+.mac-note strong { color: var(--soft); }
 
 /* Keys */
 .keys { margin: 24px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 0 32px; font-size: 15px; }

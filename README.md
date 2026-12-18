@@ -8,7 +8,7 @@ A fast, minimal terminal text editor with built-in encrypted file support.
 
 - Encrypted file format (`.ednx`) — AES-256-GCM + Argon2id, saved in three short steps
   with a password strength meter; optionally deletes the plain original
-- Open files by name with `Ctrl+P` (fuzzy search, recent files — never encrypted ones)
+- Open files and switch tabs with `Ctrl+P` (fuzzy search, open tabs, recent files — never encrypted ones)
 - File list sidebar (`Ctrl+B`)
 - Syntax highlighting — Go, Python, JS/TS, Rust, C/C++, Ruby, PHP, HTML, XML, CSS/SCSS, JSON, YAML, TOML, Markdown, Shell, Makefile
 - Find and replace box with regex, match case and capture groups (`$1`)
@@ -41,6 +41,10 @@ make deb
 sudo apt install ./eden_0.7.0_amd64.deb
 ```
 
+**On a Mac:** keys with Alt need the Option key to act as Alt. In Terminal.app turn on
+Settings → Profiles → Keyboard → "Use Option as Meta key"; in iTerm2 set Settings → Profiles →
+Keys → "Left Option key" to "Esc+". Without it, `Ctrl+P` still switches tabs, and you can click them.
+
 ## Usage
 
 ```bash
@@ -60,13 +64,13 @@ eden --help               # show all options and shortcuts
 
 | Key | Action |
 |---|---|
-| `Ctrl+P` | Open a file by name |
+| `Ctrl+P` | Open a file or switch tab |
 | `Ctrl+B` | File list (sidebar) |
 | `Ctrl+S` | Save |
 | `Ctrl+E` | Save encrypted (`.ednx`) / change password |
 | `Ctrl+N`, `Ctrl+T` | New tab |
 | `Ctrl+W` | Close tab |
-| `Alt+←` / `Alt+→` | Previous / next tab |
+| `Alt+←` / `Alt+→` | Previous / next tab (or `Ctrl+P`) |
 | `Ctrl+Q` | Quit |
 
 ### Edit

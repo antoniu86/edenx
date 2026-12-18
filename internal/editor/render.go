@@ -30,6 +30,9 @@ func (e *Editor) textArea(w int) (x, width int) {
 //	row h-1:      status bar
 func (e *Editor) draw() {
 	t := e.theme
+	if b := e.currentBuffer(); b != e.curBuf {
+		e.prevBuf, e.curBuf = e.curBuf, b
+	}
 	e.hits = e.hits[:0]
 	e.screen.HideCursor()
 	e.screen.Fill(' ', st(t.EditorFg, t.EditorBg))
@@ -382,13 +385,13 @@ func (e *Editor) drawStatusBar(y, w int) {
 // "|" separates the keys from what they do).
 var helpLines = []string{
 	"#FILES",
-	"Ctrl+P|Open a file by name",
+	"Ctrl+P|Open a file or switch tab",
 	"Ctrl+B|File list (sidebar)",
 	"Ctrl+S|Save",
 	"Ctrl+E|Save encrypted (.ednx) / change password",
 	"Ctrl+N, Ctrl+T|New tab",
 	"Ctrl+W|Close tab",
-	"Alt+← / Alt+→|Previous / next tab",
+	"Alt+← / Alt+→|Previous / next tab (or Ctrl+P)",
 	"Ctrl+Q|Quit",
 	"",
 	"#EDIT",

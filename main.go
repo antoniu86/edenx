@@ -40,13 +40,13 @@ Options:
 
 Keyboard Shortcuts:
   FILES
-    Ctrl+P              Open a file by name
+    Ctrl+P              Open a file or switch tab
     Ctrl+B              File list (sidebar)
     Ctrl+S              Save
     Ctrl+E              Save encrypted (.ednx) / change password
     Ctrl+N, Ctrl+T      New tab
     Ctrl+W              Close tab
-    Alt+← / Alt+→       Previous / next tab
+    Alt+← / Alt+→       Previous / next tab (or Ctrl+P)
     Ctrl+Q              Quit
 
   EDIT

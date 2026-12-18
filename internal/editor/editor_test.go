@@ -600,7 +600,7 @@ func TestFinderOpensByFuzzyName(t *testing.T) {
 		t.Fatalf("mode %v files %v", e.mode, e.finder.files)
 	}
 	typeKeys(e, "srv")
-	findOnScreen(t, s, "Open file")
+	findOnScreen(t, s, "Open a file or tab")
 	if got := e.finder.results[0].path; got != "server.go" {
 		t.Fatalf("best match %q", got)
 	}
@@ -626,8 +626,12 @@ func TestRecentListSkipsEncryptedFiles(t *testing.T) {
 	if strings.Contains(string(data), "secret") || !strings.Contains(string(data), "plain.txt") {
 		t.Fatalf("recent.json = %s", data)
 	}
+	// Close plain.txt: it is then listed under RECENT (open files show as tabs).
+	e.activeIdx = 0
+	press(e, tcell.KeyCtrlW)
 	press(e, tcell.KeyCtrlP)
 	findOnScreen(t, s, "RECENT")
+	findOnScreen(t, s, "plain.txt")
 	findOnScreen(t, s, "Encrypted files are never kept in the recent list.")
 }
 
@@ -754,5 +758,59 @@ func TestHelpShowsEveryKey(t *testing.T) {
 		if !strings.Contains(screenText(s), key+strings.Repeat(" ", helpKeyW-textWidth(key))+what) {
 			t.Errorf("no row shows %q then %q:\n%s", key, what, screenText(s))
 		}
+	}
+}
+
+func TestCtrlPListsOpenTabsAndFlipsBetweenTwo(t *testing.T) {
+	e, s := newTestEditor(t)
+	a, b := filepath.Join(e.root, "a.txt"), filepath.Join(e.root, "b.txt")
+	writeFile(t, a, "A")
+	writeFile(t, b, "B")
+	e.OpenFile(a)
+	e.draw()
+	e.OpenFile(b)
+	e.draw()
+	press(e, tcell.KeyCtrlT) // a third, untitled tab
+	typeKeys(e, "new")
+
+	press(e, tcell.KeyCtrlP)
+	findOnScreen(t, s, "OPEN TABS")
+	findOnScreen(t, s, "current")
+	f := e.finder
+	if len(f.results) < 3 || f.results[0].tab == nil || f.results[2].path != "[untitled]" {
+		t.Fatalf("results %+v", f.results)
+	}
+	if got := f.results[f.idx].path; got != "b.txt" {
+		t.Fatalf("starts on %q, want the previous tab b.txt", got)
+	}
+	press(e, tcell.KeyEnter)
+	if e.currentBuffer().Content() != "B" {
+		t.Fatalf("Enter did not switch to b.txt")
+	}
+	// Ctrl+P, Enter again goes back to the untitled tab.
+	press(e, tcell.KeyCtrlP)
+	press(e, tcell.KeyEnter)
+	if e.currentBuffer().Content() != "new" {
+		t.Fatalf("second Ctrl+P, Enter landed on %q", e.currentBuffer().Content())
+	}
+	// The open files are not listed again under RECENT.
+	press(e, tcell.KeyCtrlP)
+	n := 0
+	for _, it := range e.finder.results {
+		if it.abs == a {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("a.txt listed %d times", n)
+	}
+}
+
+func TestCtrlPWithOneTabShowsNoTabSection(t *testing.T) {
+	e, s := newTestEditor(t)
+	writeFile(t, filepath.Join(e.root, "x.go"), "")
+	press(e, tcell.KeyCtrlP)
+	if strings.Contains(screenText(s), "OPEN TABS") {
+		t.Fatal("OPEN TABS shown with a single tab")
 	}
 }

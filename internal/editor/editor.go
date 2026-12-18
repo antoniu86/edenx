@@ -38,6 +38,8 @@ type Editor struct {
 
 	buffers   []*Buffer
 	activeIdx int
+	curBuf    *Buffer // the tab shown in the last frame
+	prevBuf   *Buffer // the tab shown before it (Ctrl+P starts on it)
 
 	mode Mode
 
