@@ -1,7 +1,7 @@
 # EdenX Makefile
 BINARY   = eden
 MODULE   = edenx.dev/eden
-VERSION  = 0.7.1
+VERSION  = 0.7.2
 PREFIX  ?= /usr/local
 LDFLAGS  = -ldflags "-X main.Version=$(VERSION) -s -w"
 
